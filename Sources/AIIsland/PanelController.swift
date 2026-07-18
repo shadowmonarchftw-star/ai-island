@@ -1,0 +1,241 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Shared UI state for the notch island.
+final class NotchState: ObservableObject {
+    /// Bar grown downward into the full session list.
+    @Published var expanded = false
+    /// User clicked the menu-bar icon / bar: stay open until unpinned.
+    @Published var pinned = false
+}
+
+/// Persistent island hugging the notch: an always-visible black bar flush with
+/// the top of the built-in screen, wings on both sides of the notch showing
+/// compact status. Hover (or click) expands it downward into the session list.
+/// On screens without a notch it renders the same bar below the menu bar.
+final class PanelController {
+    private let panel: KeyablePanel
+    private let hosting: NSHostingView<NotchRootView>
+    private let state = NotchState()
+    private let store: EventStore
+    private var cancellables: Set<AnyCancellable> = []
+    private var collapseWork: DispatchWorkItem?
+
+    init(store: EventStore, usageMonitor: UsageMonitor) {
+        self.store = store
+        hosting = NSHostingView(rootView: NotchRootView(store: store, state: state, usageMonitor: usageMonitor))
+        panel = KeyablePanel(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 40),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.hidesOnDeactivate = false
+        panel.contentView = hosting
+        panel.isReleasedWhenClosed = false
+
+        state.$expanded
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] expanded in
+                self?.layout(expanded: expanded)
+                if expanded { self?.panel.makeKey() }
+            }
+            .store(in: &cancellables)
+        // Content growth/shrink while expanded (rows appearing etc.).
+        store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                DispatchQueue.main.async { self?.layout() }
+            }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Geometry
+
+    /// Built-in (notched) screen if present, else main.
+    private var screen: NSScreen? {
+        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    /// (barHeight, notchWidth, hasNotch) for the target screen. The bar always
+    /// lives in the menu-bar strip at the physical top; on screens/display
+    /// modes without a reported notch safe-area it matches the menu bar height
+    /// and fakes a notch-sized center.
+    static func notchMetrics(_ screen: NSScreen) -> (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool) {
+        let inset = screen.safeAreaInsets.top
+        if inset > 0 {
+            var notchWidth: CGFloat = 180
+            if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+                notchWidth = screen.frame.width - left.width - right.width
+            }
+            return (inset, notchWidth, true)
+        }
+        let menuBarHeight = max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
+        return (menuBarHeight, 120, false)
+    }
+
+    var isVisible: Bool { panel.isVisible }
+
+    func show() {
+        layout()
+        panel.orderFrontRegardless()
+    }
+
+    func hide() { panel.orderOut(nil) }
+
+    func toggle() {
+        state.pinned.toggle()
+        state.expanded = state.pinned || store.sessions.contains { $0.pending != nil }
+        show()
+    }
+
+    /// Waiting session appeared — pop open.
+    func expandForAttention() {
+        state.expanded = true
+        show()
+    }
+
+    func layout(expanded: Bool? = nil) {
+        guard let screen else { return }
+        let m = Self.notchMetrics(screen)
+        let isExpanded = expanded ?? state.expanded
+
+        hosting.layoutSubtreeIfNeeded()
+        let fit = hosting.fittingSize
+        let width = max(fit.width, m.notchWidth + 2 * NotchRootView.wingWidth)
+        let height = isExpanded ? fit.height : m.barHeight
+
+        // Always flush with the physical top — the bar overlays the menu-bar
+        // strip (window level > menu bar), hugging the notch when present.
+        let topY = screen.frame.maxY
+        let origin = NSPoint(x: screen.frame.midX - width / 2, y: topY - height)
+        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+    }
+
+    // MARK: - Hover intent (called from SwiftUI)
+
+    func hoverChanged(_ inside: Bool) {
+        collapseWork?.cancel()
+        if inside {
+            state.expanded = true
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                let mustStay = self.state.pinned || self.store.sessions.contains { $0.pending != nil }
+                if !mustStay { self.state.expanded = false }
+            }
+            collapseWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
+    }
+}
+
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+// MARK: - Root view: bar + optional expanded list
+
+struct NotchRootView: View {
+    @ObservedObject var store: EventStore
+    @ObservedObject var state: NotchState
+    @ObservedObject var usageMonitor: UsageMonitor
+    static let wingWidth: CGFloat = 64
+
+    /// Injected by AppDelegate so hover reaches the controller.
+    static var hoverSink: ((Bool) -> Void)?
+
+    private var metrics: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool) {
+        if let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main {
+            return PanelController.notchMetrics(screen)
+        }
+        return (30, 170, false)
+    }
+
+    var body: some View {
+        let m = metrics
+        VStack(spacing: 0) {
+            notchBar(m)
+            if state.expanded {
+                IslandPanelView(store: store, usageMonitor: usageMonitor)
+                    .padding(.top, 6)
+                    .transition(.opacity)
+            }
+        }
+        .fixedSize()
+        .onHover { NotchRootView.hoverSink?($0) }
+        .animation(.easeOut(duration: 0.15), value: state.expanded)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func notchBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
+        HStack(spacing: 0) {
+            leftWing
+                .frame(width: Self.wingWidth, height: m.barHeight)
+            // Dead zone behind the physical notch (camera housing).
+            Color.clear.frame(width: m.notchWidth, height: m.barHeight)
+            rightWing
+                .frame(width: Self.wingWidth, height: m.barHeight)
+        }
+        .background(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 0,
+                bottomLeadingRadius: 12,
+                bottomTrailingRadius: 12,
+                topTrailingRadius: 0,
+                style: .continuous
+            )
+            .fill(.black)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { state.pinned.toggle(); state.expanded = true }
+    }
+
+    private var leftWing: some View {
+        HStack(spacing: 4) {
+            Spacer(minLength: 2)
+            ForEach(store.sessions.prefix(3)) { session in
+                PixelSpriteView(seed: session.id, status: session.status)
+                    .frame(width: 14, height: 10)
+            }
+            if store.sessions.isEmpty {
+                Text("✳")
+                    .font(.system(size: 9, weight: .black))
+                    .foregroundStyle(Color(white: 0.35))
+            }
+        }
+        .padding(.trailing, 4)
+    }
+
+    private var rightWing: some View {
+        HStack(spacing: 4) {
+            if store.waitingCount > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 8, weight: .bold))
+                    Text("\(store.waitingCount)")
+                        .font(.system(size: 9, weight: .heavy))
+                }
+                .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
+            } else if store.activeCount > 0 {
+                HStack(spacing: 2) {
+                    Circle()
+                        .fill(Color(red: 0.45, green: 0.90, blue: 0.45))
+                        .frame(width: 5, height: 5)
+                    Text("\(store.activeCount)")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(Color(white: 0.75))
+                }
+            }
+            Spacer(minLength: 2)
+        }
+        .padding(.leading, 4)
+    }
+}

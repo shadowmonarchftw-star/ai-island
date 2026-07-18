@@ -1,0 +1,103 @@
+import AppKit
+import Combine
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let store = EventStore()
+    private var codexWatcher: CodexWatcher!
+    private var antigravityWatcher: AntigravityWatcher!
+    private var server: HTTPServer!
+    private var panel: PanelController!
+    private var notifier: Notifier!
+    private var usageMonitor: UsageMonitor!
+    private var statusItem: NSStatusItem!
+    private var cancellable: AnyCancellable?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        notifier = Notifier()
+        usageMonitor = UsageMonitor()
+        usageMonitor.start()
+        panel = PanelController(store: store, usageMonitor: usageMonitor)
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.image = NSImage(
+                systemSymbolName: "circle.grid.2x2",
+                accessibilityDescription: "AI Island"
+            )
+            button.imagePosition = .imageLeft
+            button.target = self
+            button.action = #selector(toggle)
+        }
+
+        NotchRootView.hoverSink = { [weak self] inside in
+            self?.panel.hoverChanged(inside)
+        }
+        store.onWaiting = { [weak self] session in
+            self?.notifier.sessionNeedsInput(session)
+            self?.panel.expandForAttention()
+        }
+        store.onChange = { [weak self] in
+            self?.refreshStatusItem()
+            if self?.panel.isVisible == true { self?.panel.layout() }
+        }
+        // Rows added/removed/renamed via @Published — keep panel sized.
+        cancellable = store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                DispatchQueue.main.async {
+                    if self?.panel.isVisible == true { self?.panel.layout() }
+                    self?.refreshStatusItem()
+                }
+            }
+
+        server = HTTPServer(store: store)
+        do {
+            try server.start()
+        } catch {
+            Log.error("cannot start server on port \(HTTPServer.port): \(error)")
+            let alert = NSAlert()
+            alert.messageText = "AI Island cannot start"
+            alert.informativeText = "Port \(HTTPServer.port) is unavailable. Is another copy running?\n\n\(error.localizedDescription)"
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
+        codexWatcher = CodexWatcher(store: store)
+        codexWatcher.start()
+        antigravityWatcher = AntigravityWatcher(store: store)
+        antigravityWatcher.start()
+        refreshStatusItem()
+        panel.show()   // island is persistent — visible from launch
+    }
+
+    @objc private func toggle() {
+        panel.toggle()
+    }
+
+    private func refreshStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let waiting = store.waitingCount
+        let active = store.activeCount
+        if waiting > 0 {
+            button.image = NSImage(
+                systemSymbolName: "exclamationmark.circle.fill",
+                accessibilityDescription: "sessions waiting"
+            )
+            button.contentTintColor = .systemOrange
+            button.title = " \(waiting)"
+        } else {
+            button.image = NSImage(
+                systemSymbolName: active > 0 ? "circle.grid.2x2.fill" : "circle.grid.2x2",
+                accessibilityDescription: "AI Island"
+            )
+            button.contentTintColor = nil
+            button.title = active > 0 ? " \(active)" : ""
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

@@ -1,0 +1,91 @@
+# AI Island
+
+macOS menu-bar monitor for AI coding agent sessions running in **Warp** — exactly three agents: **Claude Code**, **OpenAI Codex CLI**, and **Gemini CLI**. One glance shows every session's status; permission requests get Allow/Deny buttons in a floating panel so you never have to switch back to the terminal to unblock an agent.
+
+A deliberately scoped clone of "Vibe Island" — 3 agents, 1 terminal, no more.
+
+## How it works
+
+```
+Claude Code ──hook──▶ adapter-claude.sh ──┐
+Codex CLI   ──hook──▶ adapter-codex.sh  ──┼─▶ POST http://127.0.0.1:43117/event
+Gemini CLI  ──hook──▶ adapter-gemini.sh ──┘        │
+                                          embedded HTTP server (in-app)
+                                                   │
+                                          menu-bar / notch panel UI
+                                                   │
+                                 decision JSON ◀── Allow / Deny click
+                                 (held HTTP response → adapter stdout → agent)
+```
+
+Adapter scripts block on the HTTP call; the app holds the response open until you click Allow/Deny, then the adapter echoes the decision in each agent's native hook-output shape. If the app isn't running, adapters fail instantly and silently — agents fall back to their normal terminal prompts.
+
+## Install
+
+```bash
+# 1. Build the menu-bar app (dist/AIIsland.app)
+scripts/make-app.sh                  # add --install-login for start-at-login
+open dist/AIIsland.app
+
+# 2. Wire the hooks into all three agents (backs up each config to .bak first)
+scripts/install-hooks.sh             # --dry-run to preview, --uninstall to remove
+```
+
+After install, run `/hooks` inside Codex CLI once to trust the new hooks. The installer also enables Codex's hook feature flag (`[features] hooks = true` in `~/.codex/config.toml`) — without it Codex silently ignores `hooks.json`.
+
+Adapters detect their hosting terminal/IDE from the environment (`TERM_PROGRAM` first — it can't leak across apps; per-app vars as fallback): Warp, iTerm, Terminal, Ghostty, WezTerm, VS Code, Cursor, JetBrains IDEs, Claude desktop. Clicking a session row opens that exact app. Set `AI_ISLAND_SKIP=1` on an agent process to keep it off the island entirely (Open Island's `OPEN_ISLAND_SKIP_HOOKS=1` is honored too).
+
+## Using it
+
+- **Menu bar icon**: grid = idle, filled grid + count = active sessions, orange ⚠ + count = sessions waiting on you. Click to toggle the panel.
+- **Panel**: one row per session — agent glyph, status dot (gray idle / blue working / orange waiting / green done), label from `basename(cwd)`. Click a row to expand; pencil to rename (in-memory only).
+- **Permission request**: panel opens itself, plays a sound, shows tool + command preview with **Allow** (⏎) / **Deny** (⎋).
+- **Warp button**: brings Warp to the front. That is all it can do — see limitations.
+- Debug: `scripts/fake-events.sh demo|perm|gemini-gated|clear` drives the UI with synthetic events; `GET /sessions` dumps state; `POST /decide {"request_id","decision"}` resolves a pending request headlessly.
+
+## Per-agent wiring
+
+| Agent | Config touched | Hooks | GUI decision path |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | SessionStart, SessionEnd, PreToolUse, PermissionRequest, Notification, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
+| Codex CLI | `~/.codex/hooks.json` | SessionStart, PreToolUse, PermissionRequest, PostToolUse, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
+| Gemini CLI | `~/.gemini/settings.json` | SessionStart, SessionEnd, BeforeTool (`.*`), AfterTool (`.*`), Notification, BeforeAgent, AfterAgent | `BeforeTool` → `{"decision": "allow"\|"deny"}` |
+
+Rich card data per session: title (`SessionStart.session_title`, Claude only), "You:" line (`UserPromptSubmit` / `BeforeAgent`), reply preview (`Stop.last_assistant_message` / `AfterAgent.prompt_response`), tasks card (Claude `TodoWrite` / Codex `update_plan` tool inputs).
+
+### Monitor-only watchers (no hooks, no Allow/Deny)
+
+Two desktop surfaces have no hook API, so the app tails their session files instead — sessions appear on the board with status/prompt/reply/tasks, but approvals must happen in the app's own UI:
+
+| Surface | Watched path | Notes |
+|---|---|---|
+| Codex Desktop / IDE (also CLI) | `~/.codex/sessions/**/rollout-*.jsonl` | Merges with CLI hook events on session id. Approval requests show as `waiting` with a "switch to the app" note. |
+| Antigravity + Antigravity IDE | `~/.gemini/antigravity/brain/<id>/` and `~/.gemini/antigravity-ide/brain/<id>/` (`transcript.jsonl`, `task.md`, metadata) | Both app variants, same format. Reverse-engineered, undocumented — may break on Antigravity updates; failures log to the app log. Title comes from the task summary; tasks card from `task.md` checkboxes. |
+
+### Usage meters
+
+The expanded panel shows per-agent usage against plan limits:
+
+- **Claude**: the same OAuth usage endpoint Claude Code's `/usage` reads (5h + 7d utilization %). Token comes from the "Claude Code-credentials" keychain item — macOS shows one consent prompt on first launch; click Always Allow. No token is ever logged or displayed.
+- **Codex**: exact `used_percent` per rate-limit window, parsed from `rate_limits` in the newest rollout file. No network call. Updates when Codex runs.
+- **Antigravity**: none — quota is server-side only, no local or API source. Deliberately absent rather than guessed.
+
+Watchers skip pre-existing history at launch and only follow new activity. Override roots for testing with `ISLAND_CODEX_DIR` / `ISLAND_ANTIGRAVITY_DIR`.
+
+Gemini has no permission-request hook, so the app gates its mutating tools (`run_shell_command`, `write_file`, `replace`) at `BeforeTool`: those block on the GUI; everything else passes straight through to Gemini's normal flow. Edit `geminiGatedTools` in `Sources/AIIsland/Models.swift` to change the set.
+
+## Known limitations (by design — see the project brief)
+
+- **No jump-to-pane.** Warp has no AppleScript dictionary, CLI scripting surface, or per-pane identifiers (open upstream feature request). The button is honestly labeled "bring Warp to front" and does exactly that, nothing more.
+- **Only these 3 agents, only Warp.** The 23 other agents / other terminals of the original are intentionally out of scope.
+- **No persistence** — sessions vanish when the app quits. Renames are in-memory.
+- **No plan-review rendering, sound packs, SSH monitoring, or quota tracking.** The usage-quota bar from the original (5h/7d percentages) needs token accounting outside hook data — deliberately not built.
+- **Hook contracts drift.** Adapters fail loud: unparseable payloads are logged to `~/Library/Logs/AIIsland/adapter.log` (app log: `~/Library/Logs/AIIsland/app.log`) and the agent continues with its normal prompt. If approvals stop appearing in the panel, check that log first, then re-verify the agent's current hook schema.
+- **Codex auto-review filter**: the spec anticipated an `approval_route` field to filter auto-approved requests; current Codex docs expose no such field, and `PermissionRequest` only fires when Codex would genuinely prompt. If a future Codex version reintroduces false positives, filter them in `adapters/adapter-codex.sh`.
+- **User notifications** (banner) only work when running from `dist/AIIsland.app` (needs a bundle id); the bare `swift run` binary plays sounds only.
+
+## Hook schema sources (verified 2026-07-18)
+
+- Claude Code: https://code.claude.com/docs/en/hooks
+- Codex CLI: https://developers.openai.com/codex/hooks
+- Gemini CLI: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md

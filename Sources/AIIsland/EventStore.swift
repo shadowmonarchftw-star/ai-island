@@ -1,0 +1,255 @@
+import AppKit
+import Combine
+import Foundation
+
+/// Main-thread session state. The HTTP server hops onto the main queue to
+/// mutate it; SwiftUI observes it directly.
+final class EventStore: ObservableObject {
+    @Published private(set) var sessions: [Session] = []
+
+    /// Fired when a session enters `waiting` (sound + panel auto-open).
+    var onWaiting: ((Session) -> Void)?
+    /// Fired on any state change (menu-bar icon refresh).
+    var onChange: (() -> Void)?
+
+    var waitingCount: Int { sessions.filter { $0.status == .waiting }.count }
+    var activeCount: Int { sessions.count }
+
+    // MARK: - Event ingestion (called on main queue by HTTPServer)
+
+    /// Handles one normalized event. `respond` completes the held HTTP
+    /// response; for non-blocking events it is called before returning.
+    func handle(event: AgentEvent, respond: @escaping (Decision, String?) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+
+        let key = "\(event.agent.rawValue):\(event.sessionId)"
+        var session = sessions.first(where: { $0.id == key }) ?? Session(
+            id: key,
+            agent: event.agent,
+            sessionId: event.sessionId,
+            cwd: event.cwd ?? "",
+            customLabel: nil,
+            status: .idle,
+            lastToolName: nil,
+            lastActivity: Date(),
+            terminalPid: nil,
+            pending: nil
+        )
+        if let cwd = event.cwd, !cwd.isEmpty { session.cwd = cwd }
+        if let pid = event.terminalPid { session.terminalPid = pid }
+        if let title = event.sessionTitle, !title.isEmpty { session.title = title }
+        if let originStr = event.origin, let origin = SessionOrigin(rawValue: originStr) {
+            session.origin = origin
+        } else if session.origin == nil {
+            // Hook-based CLI agents run in Warp per the project brief.
+            session.origin = .warp
+        }
+        if let prompt = event.userPrompt, !prompt.isEmpty {
+            session.lastUserPrompt = prompt
+            session.lastAssistantReply = nil   // new turn begins
+            session.status = .working
+            session.currentActivity = "Thinking…"
+            appendHistory(&session, kind: "prompt", text: prompt)
+        }
+        if let reply = event.assistantReply, !reply.isEmpty {
+            session.lastAssistantReply = reply
+            session.currentActivity = nil
+            appendHistory(&session, kind: reply.hasPrefix("⚠︎") ? "error" : "reply", text: reply)
+        }
+        if let tasks = event.tasks { session.tasks = tasks }
+        if event.eventType == .toolStart || event.eventType == .permissionRequest,
+           let tool = event.toolName {
+            let summary = event.toolInputSummary ?? ""
+            appendHistory(&session, kind: "tool", text: summary.isEmpty ? tool : "\(tool): \(summary)")
+        }
+        session.lastActivity = Date()
+
+        var effectiveType = event.eventType
+        // Server-side gating for Gemini: BeforeTool arrives as tool_start;
+        // mutating tools are promoted to a blocking permission request.
+        if event.agent == .gemini, event.eventType == .toolStart,
+           let tool = event.toolName, geminiGatedTools.contains(tool) {
+            effectiveType = .permissionRequest
+        }
+
+        switch effectiveType {
+        case .sessionStart:
+            session.status = .idle
+            respond(.none, nil)
+
+        case .sessionEnd:
+            session.pending?.respond(.none, nil)
+            sessions.removeAll { $0.id == key }
+            respond(.none, nil)
+            onChange?()
+            return
+
+        case .toolStart:
+            session.status = .working
+            session.lastToolName = event.toolName
+            session.currentActivity = Self.activityLine(
+                tool: event.toolName ?? "", summary: event.toolInputSummary ?? "")
+            respond(.none, nil)
+
+        case .toolEnd:
+            if session.status != .waiting { session.status = .working }
+            respond(.none, nil)
+
+        case .notification:
+            switch event.status {
+            case "done":
+                session.status = .done
+                session.currentActivity = nil
+            case "working": session.status = .working
+            case "waiting":
+                session.status = .waiting
+                session.currentActivity = "Waiting for your input"
+            default: break
+            }
+            respond(.none, nil)
+
+        case .permissionRequest:
+            // A newer request supersedes any stale one.
+            session.pending?.respond(.none, nil)
+            let request = PendingRequest(
+                id: UUID(),
+                toolName: event.toolName ?? "unknown tool",
+                summary: event.toolInputSummary ?? "",
+                receivedAt: Date(),
+                respond: respond
+            )
+            session.pending = request
+            session.status = .waiting
+            session.lastToolName = event.toolName
+            session.currentActivity = "Waiting for your approval"
+        }
+
+        upsert(session)
+        if session.status == .waiting, effectiveType == .permissionRequest || event.status == "waiting" {
+            onWaiting?(session)
+        }
+        onChange?()
+    }
+
+    /// Adapter's HTTP connection dropped (hook timeout, agent quit) while a
+    /// request was held — clear the stale pending state.
+    func connectionDropped(requestID: UUID) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let idx = sessions.firstIndex(where: { $0.pending?.id == requestID }) else { return }
+        sessions[idx].pending = nil
+        sessions[idx].status = .working
+        onChange?()
+    }
+
+    // MARK: - UI actions
+
+    func resolve(requestID: UUID, decision: Decision, reason: String? = nil) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let idx = sessions.firstIndex(where: { $0.pending?.id == requestID }),
+              let pending = sessions[idx].pending else { return }
+        pending.respond(decision, reason)
+        sessions[idx].pending = nil
+        sessions[idx].status = .working
+        onChange?()
+    }
+
+    func rename(sessionID: String, to label: String) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        sessions[idx].customLabel = label.isEmpty ? nil : label
+    }
+
+    func remove(sessionID: String) {
+        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        sessions[idx].pending?.respond(.none, nil)
+        sessions.remove(at: idx)
+        onChange?()
+    }
+
+    /// First session currently waiting — target of global allow/deny shortcuts.
+    var firstWaiting: Session? { sessions.first { $0.pending != nil } }
+
+    // MARK: - Debug/JSON dump for GET /sessions
+
+    func snapshotJSON() -> Data {
+        let items = sessions.map { s -> [String: Any] in
+            var d: [String: Any] = [
+                "id": s.id,
+                "agent": s.agent.rawValue,
+                "session_id": s.sessionId,
+                "cwd": s.cwd,
+                "label": s.label,
+                "status": s.status.rawValue,
+                "last_tool": s.lastToolName ?? NSNull(),
+                "title": s.title ?? NSNull(),
+                "activity": s.currentActivity ?? NSNull(),
+                "origin": s.origin?.rawValue ?? NSNull(),
+                "user_prompt": s.lastUserPrompt ?? NSNull(),
+                "assistant_reply": (s.lastAssistantReply?.prefix(120)).map(String.init) ?? NSNull(),
+                "tasks": s.tasks.map { ["subject": $0.subject, "status": $0.status] },
+            ]
+            if let p = s.pending {
+                d["pending"] = [
+                    "request_id": p.id.uuidString,
+                    "tool_name": p.toolName,
+                    "summary": p.summary,
+                ]
+            }
+            return d
+        }
+        return (try? JSONSerialization.data(withJSONObject: items, options: [.prettyPrinted])) ?? Data("[]".utf8)
+    }
+
+    /// "What the AI is doing" from a tool call, normalized across all four
+    /// agents' tool vocabularies.
+    static func activityLine(tool: String, summary: String) -> String {
+        let t = tool.lowercased()
+        let firstLine = summary.split(separator: "\n").first.map(String.init) ?? summary
+        let short = String(firstLine.prefix(70))
+        let file = (firstLine as NSString).lastPathComponent
+
+        switch t {
+        case "bash", "run_shell_command", "shell", "exec_command", "local_shell_call", "run_command":
+            return short.isEmpty ? "Running a command" : "Running: \(short)"
+        case "edit", "write", "write_file", "replace", "apply_patch", "code_action", "notebookedit":
+            return file.isEmpty ? "Editing files" : "Editing \(file)"
+        case "read", "read_file", "view_file", "read_many_files":
+            return file.isEmpty ? "Reading files" : "Reading \(file)"
+        case "grep", "grep_search", "search_file_content", "glob":
+            return short.isEmpty ? "Searching code" : "Searching: \(short)"
+        case "list_directory", "ls":
+            return "Browsing files"
+        case "webfetch", "web_fetch", "websearch", "web_search", "google_web_search":
+            return "Fetching from the web"
+        case "todowrite", "update_plan":
+            return "Updating plan"
+        case "task", "agent":
+            return "Delegating to a subagent"
+        case "generic":
+            return short.isEmpty ? "Working…" : short
+        default:
+            return "Using \(tool)"
+        }
+    }
+
+    /// Consecutive same-kind non-tool entries collapse (streaming replies
+    /// arrive in fragments); ring-buffered at 30.
+    private func appendHistory(_ session: inout Session, kind: String, text: String) {
+        let item = HistoryItem(kind: kind, text: String(text.prefix(400)), time: Date())
+        if kind != "tool", let last = session.history.last, last.kind == kind {
+            session.history[session.history.count - 1] = item
+        } else {
+            session.history.append(item)
+        }
+        if session.history.count > 30 {
+            session.history.removeFirst(session.history.count - 30)
+        }
+    }
+
+    private func upsert(_ session: Session) {
+        if let idx = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[idx] = session
+        } else {
+            sessions.append(session)
+        }
+    }
+}

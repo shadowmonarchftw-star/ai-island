@@ -1,0 +1,574 @@
+"""AI Island (Windows) — core: event store, HTTP server, file watchers.
+
+Same protocol as the macOS app: adapters POST normalized events to
+http://127.0.0.1:43117/event; permission requests hold the HTTP response
+open until the user clicks Allow/Deny (or POST /decide). Stdlib only.
+"""
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("ISLAND_PORT", "43117"))
+HOME = os.path.expanduser("~")
+LOG_PATH = os.path.join(HOME, ".aiisland", "app.log")
+
+AGENT_NAMES = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "gemini": "Gemini",
+    "antigravity": "Antigravity",
+}
+GEMINI_GATED = {"run_shell_command", "write_file", "replace"}
+ORIGIN_APPS = {
+    "codex-desktop": "ChatGPT",
+    "antigravity": "Antigravity",
+    "antigravity-ide": "Antigravity IDE",
+}
+
+
+def log(msg):
+    line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {msg}\n"
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+
+
+def activity_line(tool, summary):
+    t = (tool or "").lower()
+    first = (summary or "").split("\n", 1)[0]
+    short = first[:70]
+    fname = os.path.basename(first.strip()) if first else ""
+    if t in ("bash", "run_shell_command", "shell", "exec_command", "local_shell_call", "run_command"):
+        return f"Running: {short}" if short else "Running a command"
+    if t in ("edit", "write", "write_file", "replace", "apply_patch", "code_action", "notebookedit"):
+        return f"Editing {fname}" if fname else "Editing files"
+    if t in ("read", "read_file", "view_file", "read_many_files"):
+        return f"Reading {fname}" if fname else "Reading files"
+    if t in ("grep", "grep_search", "search_file_content", "glob"):
+        return f"Searching: {short}" if short else "Searching code"
+    if t in ("list_directory", "ls"):
+        return "Browsing files"
+    if t in ("webfetch", "web_fetch", "websearch", "web_search", "google_web_search"):
+        return "Fetching from the web"
+    if t in ("todowrite", "update_plan"):
+        return "Updating plan"
+    if t in ("task", "agent"):
+        return "Delegating to a subagent"
+    if t == "generic":
+        return short or "Working…"
+    return f"Using {tool}"
+
+
+class Store:
+    """Thread-safe session board. Sessions keyed by 'agent:session_id'."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sessions = {}   # key -> dict
+        self.pending = {}    # request_id -> {"event": threading.Event, "decision": (str, str|None)}
+        self.on_waiting = None   # callback(session dict)
+        self.changed = threading.Event()
+
+    def _touch(self):
+        self.changed.set()
+
+    def handle(self, ev):
+        """Returns (decision, reason) — blocks for permission requests."""
+        agent = ev.get("agent")
+        sid = ev.get("session_id", "unknown")
+        etype = ev.get("event_type")
+        if agent not in AGENT_NAMES or not etype:
+            raise ValueError("bad event")
+        key = f"{agent}:{sid}"
+
+        # Server-side gating for Gemini mutating tools (same as macOS app).
+        if agent == "gemini" and etype == "tool_start" and ev.get("tool_name") in GEMINI_GATED:
+            etype = "permission_request"
+
+        waiting_cb = None
+        with self.lock:
+            s = self.sessions.get(key) or {
+                "id": key, "agent": agent, "session_id": sid, "cwd": "",
+                "label": None, "status": "idle", "last_tool": None,
+                "title": None, "user_prompt": None, "assistant_reply": None,
+                "tasks": [], "origin": None, "history": [], "activity": None,
+                "pending": None, "last_activity": time.time(),
+            }
+            if ev.get("cwd"):
+                s["cwd"] = ev["cwd"]
+            if ev.get("origin"):
+                s["origin"] = ev["origin"]
+            if ev.get("session_title"):
+                s["title"] = ev["session_title"][:120]
+            if ev.get("user_prompt"):
+                s["user_prompt"] = ev["user_prompt"]
+                s["assistant_reply"] = None
+                s["status"] = "working"
+                s["activity"] = "Thinking…"
+                self._hist(s, "prompt", ev["user_prompt"])
+            if ev.get("assistant_reply"):
+                s["assistant_reply"] = ev["assistant_reply"]
+                s["activity"] = None
+                kind = "error" if ev["assistant_reply"].startswith("⚠") else "reply"
+                self._hist(s, kind, ev["assistant_reply"])
+            if ev.get("tasks") is not None:
+                s["tasks"] = ev["tasks"][:20]
+            if etype in ("tool_start", "permission_request") and ev.get("tool_name"):
+                summary = ev.get("tool_input_summary") or ""
+                self._hist(s, "tool", f"{ev['tool_name']}: {summary}" if summary else ev["tool_name"])
+            s["last_activity"] = time.time()
+
+            decision = ("none", None)
+            if etype == "session_start":
+                s["status"] = "idle"
+            elif etype == "session_end":
+                self._resolve_pending_locked(s, ("none", None))
+                self.sessions.pop(key, None)
+                self._touch()
+                return decision
+            elif etype == "tool_start":
+                s["status"] = "working"
+                s["last_tool"] = ev.get("tool_name")
+                s["activity"] = activity_line(ev.get("tool_name"), ev.get("tool_input_summary"))
+            elif etype == "tool_end":
+                if s["status"] != "waiting":
+                    s["status"] = "working"
+            elif etype == "notification":
+                st = ev.get("status")
+                if st == "done":
+                    s["status"] = "done"
+                    s["activity"] = None
+                elif st == "working":
+                    s["status"] = "working"
+                elif st == "waiting":
+                    s["status"] = "waiting"
+                    s["activity"] = "Waiting for your input"
+                    waiting_cb = dict(s)
+            elif etype == "permission_request":
+                self._resolve_pending_locked(s, ("none", None))
+                rid = str(uuid.uuid4())
+                s["pending"] = {
+                    "request_id": rid,
+                    "tool_name": ev.get("tool_name") or "unknown tool",
+                    "summary": ev.get("tool_input_summary") or "",
+                }
+                s["status"] = "waiting"
+                s["last_tool"] = ev.get("tool_name")
+                s["activity"] = "Waiting for your approval"
+                gate = threading.Event()
+                self.pending[rid] = {"event": gate, "decision": ("none", None), "key": key}
+                waiting_cb = dict(s)
+            self.sessions[key] = s
+            self._touch()
+
+        if waiting_cb and self.on_waiting:
+            try:
+                self.on_waiting(waiting_cb)
+            except Exception:
+                pass
+
+        if etype == "permission_request":
+            gate.wait(timeout=590)
+            with self.lock:
+                entry = self.pending.pop(rid, None)
+                decision = entry["decision"] if entry and gate.is_set() else ("none", None)
+                s = self.sessions.get(key)
+                if s is not None and s.get("pending", {}).get("request_id") == rid:
+                    s["pending"] = None
+                    s["status"] = "working"
+                    s["activity"] = None
+                self._touch()
+        return decision
+
+    def _resolve_pending_locked(self, s, decision):
+        p = s.get("pending")
+        if p and p["request_id"] in self.pending:
+            entry = self.pending[p["request_id"]]
+            entry["decision"] = decision
+            entry["event"].set()
+        s["pending"] = None
+
+    def _hist(self, s, kind, text):
+        item = {"kind": kind, "text": text[:400], "time": time.time()}
+        h = s["history"]
+        if kind != "tool" and h and h[-1]["kind"] == kind:
+            h[-1] = item
+        else:
+            h.append(item)
+        del h[:-30]
+
+    def resolve(self, request_id, decision, reason=None):
+        with self.lock:
+            entry = self.pending.get(request_id)
+            if not entry:
+                return False
+            entry["decision"] = (decision, reason)
+            entry["event"].set()
+            self._touch()
+            return True
+
+    def remove(self, key):
+        with self.lock:
+            s = self.sessions.get(key)
+            if s:
+                self._resolve_pending_locked(s, ("none", None))
+                self.sessions.pop(key, None)
+                self._touch()
+
+    def snapshot(self):
+        with self.lock:
+            out = []
+            for s in self.sessions.values():
+                c = {k: v for k, v in s.items() if k != "history"}
+                c["history"] = list(s["history"])
+                c["label"] = os.path.basename(s["cwd"]) if s["cwd"] else s["session_id"][:8]
+                out.append(c)
+            return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    store = None  # injected
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._json(200, {"ok": True, "app": "AIIsland-Windows"})
+        elif self.path == "/sessions":
+            self._json(200, self.store.snapshot())
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._json(400, {"error": "bad json"})
+            return
+        if self.path == "/event":
+            try:
+                decision, reason = self.store.handle(body)
+            except ValueError:
+                log(f"unparseable /event: {str(body)[:200]}")
+                self._json(400, {"error": "bad event payload"})
+                return
+            out = {"decision": decision}
+            if reason:
+                out["reason"] = reason
+            self._json(200, out)
+        elif self.path == "/decide":
+            ok = self.store.resolve(body.get("request_id", ""),
+                                    body.get("decision", "none"), body.get("reason"))
+            self._json(200 if ok else 404, {"ok": ok})
+        else:
+            self._json(404, {"error": "not found"})
+
+
+def start_server(store):
+    Handler.store = store
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log(f"listening on 127.0.0.1:{PORT}")
+    return srv
+
+
+# ---------------------------------------------------------------- watchers
+
+class TailWatcher(threading.Thread):
+    """Base: poll files, feed appended complete lines to parse()."""
+    interval = 2.0
+
+    def __init__(self, store):
+        super().__init__(daemon=True)
+        self.store = store
+        self.offsets = {}
+        self.seeded = False
+
+    def run(self):
+        while True:
+            try:
+                self.scan()
+            except Exception as e:
+                log(f"{type(self).__name__} scan error: {e}")
+            self.seeded = True
+            time.sleep(self.interval)
+
+    def consume(self, path, cb):
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return
+        if path not in self.offsets and not self.seeded:
+            self.offsets[path] = size
+            return
+        off = self.offsets.get(path, 0)
+        if size <= off:
+            return
+        with open(path, "rb") as f:
+            f.seek(off)
+            chunk = f.read(size - off)
+        consumed = off
+        for raw in chunk.split(b"\n")[:-1]:
+            consumed += len(raw) + 1
+            if raw.strip():
+                try:
+                    cb(json.loads(raw))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    pass
+        self.offsets[path] = consumed
+
+    def emit(self, ev):
+        try:
+            self.store.handle(ev)
+        except ValueError:
+            pass
+
+
+class CodexWatcher(TailWatcher):
+    def __init__(self, store, root=None):
+        super().__init__(store)
+        self.root = root or os.environ.get("ISLAND_CODEX_DIR") \
+            or os.path.join(HOME, ".codex", "sessions")
+
+    def scan(self):
+        cutoff = time.time() - 48 * 3600
+        for dirpath, _, files in os.walk(self.root):
+            for name in files:
+                if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+                    continue
+                path = os.path.join(dirpath, name)
+                try:
+                    if os.path.getmtime(path) < cutoff:
+                        continue
+                except OSError:
+                    continue
+                sid = name[:-6][-36:] if len(name) > 44 else name
+                self.consume(path, lambda obj, sid=sid: self.parse(obj, sid))
+
+    def parse(self, obj, sid):
+        t = obj.get("type")
+        p = obj.get("payload") or {}
+        base = {"agent": "codex", "session_id": sid, "event_type": "notification"}
+        if t == "session_meta":
+            base["event_type"] = "session_start"
+            base["cwd"] = p.get("cwd")
+            orig = (p.get("originator") or "").lower()
+            base["origin"] = "codex-desktop" if "desktop" in orig else None
+        elif t == "turn_context":
+            base["cwd"] = p.get("cwd")
+            base["status"] = "working"
+        elif t == "event_msg":
+            sub = p.get("type") or ""
+            if sub == "task_started":
+                base["status"] = "working"
+            elif sub in ("task_complete", "turn_complete"):
+                base["status"] = "done"
+                if p.get("last_agent_message"):
+                    base["assistant_reply"] = p["last_agent_message"][:500]
+            elif sub == "user_message" and p.get("message"):
+                base["user_prompt"] = p["message"][:300]
+            elif sub == "agent_message" and p.get("message"):
+                base["assistant_reply"] = p["message"][:500]
+            elif "approval_request" in sub:
+                base["status"] = "waiting"
+            else:
+                return
+        elif t == "response_item":
+            sub = p.get("type")
+            if sub == "message":
+                text = " ".join(c.get("text", "") for c in (p.get("content") or [])
+                                if isinstance(c, dict)).strip()
+                if not text:
+                    return
+                role = p.get("role")
+                if role == "user" and not text.startswith("<"):
+                    base["user_prompt"] = text[:300]
+                elif role == "assistant":
+                    base["assistant_reply"] = text[:500]
+                else:
+                    return
+            elif sub in ("function_call", "custom_tool_call", "local_shell_call"):
+                base["event_type"] = "tool_start"
+                base["tool_name"] = p.get("name") or "shell"
+                if isinstance(p.get("arguments"), str):
+                    base["tool_input_summary"] = p["arguments"][:300]
+            else:
+                return
+        else:
+            return
+        self.emit(base)
+
+
+class AntigravityWatcher(TailWatcher):
+    interval = 2.5
+
+    def __init__(self, store, roots=None):
+        super().__init__(store)
+        env = os.environ.get("ISLAND_ANTIGRAVITY_DIR")
+        self.roots = [env] if env else (roots or [
+            os.path.join(HOME, ".gemini", "antigravity", "brain"),
+            os.path.join(HOME, ".gemini", "antigravity-ide", "brain"),
+        ])
+        self.sidecar_mtimes = {}
+
+    def scan(self):
+        cutoff = time.time() - 48 * 3600
+        for root in self.roots:
+            if not os.path.isdir(root):
+                continue
+            origin = "antigravity-ide" if "antigravity-ide" in root else "antigravity"
+            for convo in os.listdir(root):
+                if convo.startswith(".") or "temp" in convo:
+                    continue
+                d = os.path.join(root, convo)
+                transcript = os.path.join(d, ".system_generated", "logs", "transcript.jsonl")
+                try:
+                    if os.path.getmtime(transcript) < cutoff:
+                        continue
+                except OSError:
+                    continue
+                before = self.offsets.get(transcript, 0)
+                self.consume(transcript, lambda obj, c=convo, o=origin: self.parse(obj, c, o))
+                if self.offsets.get(transcript, 0) != before:
+                    self.sidecars(d, convo, origin)
+
+    def parse(self, obj, convo, origin):
+        t = obj.get("type")
+        content = (obj.get("content") or "").strip()
+        base = {"agent": "antigravity", "session_id": convo,
+                "event_type": "notification", "origin": origin}
+        if t == "USER_INPUT":
+            m = re.search(r"<USER_REQUEST>\s*(.*?)\s*(</USER_REQUEST>|$)", content, re.S)
+            text = (m.group(1) if m else content).strip()
+            if not text:
+                return
+            base["user_prompt"] = text[:300]
+            base["status"] = "working"
+        elif t == "PLANNER_RESPONSE":
+            if not content:
+                return
+            base["assistant_reply"] = content[:500]
+            base["status"] = "done"
+        elif t in ("RUN_COMMAND", "CODE_ACTION", "VIEW_FILE", "GREP_SEARCH",
+                   "LIST_DIRECTORY", "GENERIC"):
+            base["event_type"] = "tool_start"
+            base["tool_name"] = t.lower()
+            base["tool_input_summary"] = content[:300]
+        elif t == "ERROR_MESSAGE":
+            if not content:
+                return
+            base["assistant_reply"] = "⚠ " + content[:400]
+        else:
+            return
+        self.emit(base)
+
+    def sidecars(self, d, convo, origin):
+        base = {"agent": "antigravity", "session_id": convo,
+                "event_type": "notification", "origin": origin}
+        task_md = os.path.join(d, "task.md")
+        try:
+            m = os.path.getmtime(task_md)
+            if self.sidecar_mtimes.get(task_md) != m:
+                self.sidecar_mtimes[task_md] = m
+                tasks = []
+                with open(task_md, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        mm = re.match(r"- \[(.)\]\s*(.+)", line)
+                        if mm:
+                            mark, subject = mm.group(1), mm.group(2)
+                            status = "done" if mark in "xX" else \
+                                     "in_progress" if mark in "/-" else "open"
+                            tasks.append({"subject": subject[:120], "status": status})
+                if tasks:
+                    self.emit({**base, "tasks": tasks[:20]})
+        except OSError:
+            pass
+        meta = os.path.join(d, "task.md.metadata.json")
+        try:
+            m = os.path.getmtime(meta)
+            if self.sidecar_mtimes.get(meta) != m:
+                self.sidecar_mtimes[meta] = m
+                with open(meta, encoding="utf-8") as f:
+                    summary = (json.load(f).get("summary") or "")[:120]
+                if summary:
+                    self.emit({**base, "session_title": summary})
+        except (OSError, json.JSONDecodeError):
+            pass
+
+
+# ------------------------------------------------------------- usage meter
+
+def fetch_usage():
+    """{'claude-code': [(label, pct)], 'codex': [...]} — best-effort."""
+    out = {}
+    # Claude: on Windows/Linux the OAuth token lives in ~/.claude/.credentials.json
+    try:
+        with open(os.path.join(HOME, ".claude", ".credentials.json"), encoding="utf-8") as f:
+            token = json.load(f)["claudeAiOauth"]["accessToken"]
+        import urllib.request
+        req = urllib.request.Request(
+            "https://api.anthropic.com/api/oauth/usage",
+            headers={"Authorization": f"Bearer {token}",
+                     "anthropic-beta": "oauth-2025-04-20"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.load(r)
+        wins = []
+        for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+            w = data.get(key) or {}
+            if isinstance(w.get("utilization"), (int, float)):
+                wins.append((label, float(w["utilization"])))
+        if wins:
+            out["claude-code"] = wins
+    except Exception:
+        pass
+    # Codex: rate_limits in the newest rollout file
+    try:
+        root = os.path.join(HOME, ".codex", "sessions")
+        newest, mt = None, 0
+        for dirpath, _, files in os.walk(root):
+            for n in files:
+                if n.startswith("rollout-") and n.endswith(".jsonl"):
+                    p = os.path.join(dirpath, n)
+                    m = os.path.getmtime(p)
+                    if m > mt:
+                        newest, mt = p, m
+        if newest:
+            with open(newest, "rb") as f:
+                f.seek(max(0, os.path.getsize(newest) - 512 * 1024))
+                lines = f.read().decode("utf-8", "replace").splitlines()
+            for line in reversed(lines):
+                if '"rate_limits"' not in line:
+                    continue
+                limits = json.loads(line)["payload"]["rate_limits"]
+                wins = []
+                for k in ("primary", "secondary"):
+                    w = limits.get(k)
+                    if w and isinstance(w.get("used_percent"), (int, float)):
+                        mins = w.get("window_minutes") or 0
+                        label = f"{mins // 60}h" if mins < 1440 else f"{mins // 1440}d"
+                        wins.append((label, float(w["used_percent"])))
+                if wins:
+                    out["codex"] = wins
+                break
+    except Exception:
+        pass
+    return out

@@ -1,0 +1,204 @@
+import Foundation
+
+enum AgentKind: String, Codable, CaseIterable {
+    case claudeCode = "claude-code"
+    case codex = "codex"
+    case gemini = "gemini"
+    case antigravity = "antigravity"
+
+    var displayName: String {
+        switch self {
+        case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
+        case .gemini: return "Gemini"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
+    var glyph: String {
+        switch self {
+        case .claudeCode: return "✳"
+        case .codex: return "⌘"
+        case .gemini: return "✦"
+        case .antigravity: return "◒"
+        }
+    }
+}
+
+enum EventType: String, Codable {
+    case permissionRequest = "permission_request"
+    case toolStart = "tool_start"
+    case toolEnd = "tool_end"
+    case notification = "notification"
+    case sessionStart = "session_start"
+    case sessionEnd = "session_end"
+}
+
+struct TaskItem: Codable, Equatable {
+    let subject: String
+    /// "done" | "in_progress" | "open"
+    let status: String
+}
+
+/// Which app hosts the session — target of click-to-open. Adapters detect
+/// terminals from their own environment (TERM_PROGRAM et al.), so any
+/// terminal/IDE the agent runs in becomes the jump target, not just Warp.
+enum SessionOrigin: String, Codable {
+    case warp
+    case codexDesktop = "codex-desktop"
+    case antigravity
+    case antigravityIDE = "antigravity-ide"
+    case iterm
+    case appleTerminal = "terminal"
+    case ghostty
+    case vscode
+    case cursor
+    case wezterm
+    case jetbrains
+    case claudeDesktop = "claude-desktop"
+
+    var bundleID: String? {
+        switch self {
+        case .warp: return "dev.warp.Warp-Stable"
+        case .codexDesktop: return "com.openai.codex"
+        case .antigravity: return "com.google.antigravity"
+        case .antigravityIDE: return "com.google.antigravity-ide"
+        case .iterm: return "com.googlecode.iterm2"
+        case .appleTerminal: return "com.apple.Terminal"
+        case .ghostty: return "com.mitchellh.ghostty"
+        case .vscode: return "com.microsoft.VSCode"
+        case .claudeDesktop: return "com.anthropic.claudefordesktop"
+        case .cursor, .wezterm, .jetbrains: return nil   // activate by name
+        }
+    }
+
+    var appName: String {
+        switch self {
+        case .warp: return "Warp"
+        case .codexDesktop: return "ChatGPT"
+        case .antigravity: return "Antigravity"
+        case .antigravityIDE: return "Antigravity IDE"
+        case .iterm: return "iTerm"
+        case .appleTerminal: return "Terminal"
+        case .ghostty: return "Ghostty"
+        case .vscode: return "Visual Studio Code"
+        case .cursor: return "Cursor"
+        case .wezterm: return "WezTerm"
+        case .jetbrains: return "IntelliJ IDEA"
+        case .claudeDesktop: return "Claude"
+        }
+    }
+}
+
+/// One entry in a session's rolling activity timeline.
+struct HistoryItem: Identifiable {
+    let id = UUID()
+    /// "prompt" | "reply" | "tool" | "error"
+    let kind: String
+    let text: String
+    let time: Date
+}
+
+/// Normalized event POSTed by adapter scripts to /event.
+struct AgentEvent: Codable {
+    let agent: AgentKind
+    let sessionId: String
+    let eventType: EventType
+    var toolName: String?
+    var toolInputSummary: String?
+    var cwd: String?
+    var terminalPid: Int?
+    var timestamp: String?
+    /// Adapter hint: "waiting" | "done" — used by notification events.
+    var status: String?
+    var sessionTitle: String?
+    var userPrompt: String?
+    var assistantReply: String?
+    var tasks: [TaskItem]?
+    var origin: String?
+
+    enum CodingKeys: String, CodingKey {
+        case agent
+        case sessionId = "session_id"
+        case eventType = "event_type"
+        case toolName = "tool_name"
+        case toolInputSummary = "tool_input_summary"
+        case cwd
+        case terminalPid = "terminal_pid"
+        case timestamp
+        case status
+        case sessionTitle = "session_title"
+        case userPrompt = "user_prompt"
+        case assistantReply = "assistant_reply"
+        case tasks
+        case origin
+    }
+}
+
+enum Decision: String {
+    case allow
+    case deny
+    /// No opinion — adapter emits nothing, agent's normal flow continues.
+    case none
+}
+
+struct DecisionResponse: Codable {
+    let decision: String
+    var reason: String?
+}
+
+enum SessionStatus: String {
+    case idle
+    case working
+    case waiting
+    case done
+    case error
+}
+
+struct PendingRequest: Identifiable {
+    let id: UUID
+    let toolName: String
+    let summary: String
+    let receivedAt: Date
+    /// Completes the held HTTP response. Thread-safe to call once.
+    let respond: (Decision, String?) -> Void
+}
+
+struct Session: Identifiable {
+    let id: String              // "\(agent.rawValue):\(sessionId)"
+    let agent: AgentKind
+    let sessionId: String
+    var cwd: String
+    var customLabel: String?
+    var status: SessionStatus
+    var lastToolName: String?
+    var lastActivity: Date
+    var terminalPid: Int?
+    var pending: PendingRequest?
+    var title: String?
+    var lastUserPrompt: String?
+    var lastAssistantReply: String?
+    var tasks: [TaskItem] = []
+    var origin: SessionOrigin?
+    var history: [HistoryItem] = []
+    /// Human-readable "what the AI is doing right now" line.
+    var currentActivity: String?
+
+    var label: String {
+        if let customLabel, !customLabel.isEmpty { return customLabel }
+        let base = (cwd as NSString).lastPathComponent
+        return base.isEmpty ? sessionId.prefix(8).description : base
+    }
+
+    var relativeTime: String {
+        let s = Int(-lastActivity.timeIntervalSinceNow)
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(s / 60)m" }
+        if s < 86400 { return "\(s / 3600)h\((s % 3600) / 60)m" }
+        return "\(s / 86400)d"
+    }
+}
+
+/// Gemini has no PermissionRequest hook; the server gates these mutating
+/// tools at BeforeTool and passes everything else through untouched.
+let geminiGatedTools: Set<String> = ["run_shell_command", "write_file", "replace"]

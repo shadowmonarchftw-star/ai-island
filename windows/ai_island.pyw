@@ -1,0 +1,228 @@
+"""AI Island for Windows — floating status bar for AI coding agents.
+
+Run directly (needs Python 3.9+): double-click this file, or `pythonw ai_island.pyw`.
+Build a standalone .exe with build-exe.bat (PyInstaller).
+"""
+import sys
+import threading
+import time
+import tkinter as tk
+
+from ai_island_core import (
+    AGENT_NAMES, AntigravityWatcher, CodexWatcher, Store,
+    fetch_usage, log, start_server,
+)
+
+try:
+    import winsound
+    def beep():
+        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+except ImportError:      # non-Windows dev machine
+    def beep():
+        print("\a", end="", flush=True)
+
+BG = "#131417"
+CARD = "#1c1e22"
+FG = "#ffffff"
+FG2 = "#b8b8b8"
+FG3 = "#7a7a7a"
+GREEN = "#73e673"
+ORANGE = "#ffa040"
+RED = "#ff5555"
+BADGE = {"claude-code": "#d98040", "codex": "#4d73d9", "gemini": "#7359d9",
+         "antigravity": "#26998c"}
+STATUS_COLOR = {"idle": "#666666", "working": GREEN, "waiting": ORANGE,
+                "done": GREEN, "error": RED}
+
+
+class App:
+    def __init__(self):
+        self.store = Store()
+        self.store.on_waiting = self.on_waiting
+        self.usage = {}
+
+        self.root = tk.Tk()
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.configure(bg="black")
+        self.bar = tk.Label(self.root, text="", bg="black", fg=FG2,
+                            font=("Segoe UI", 9, "bold"), padx=14, pady=3)
+        self.bar.pack()
+        self.bar.bind("<Button-1>", lambda e: self.toggle_panel())
+        self.place_bar()
+
+        self.panel = None
+        self.pinned = False
+
+        start_server(self.store)
+        CodexWatcher(self.store).start()
+        AntigravityWatcher(self.store).start()
+        threading.Thread(target=self.usage_loop, daemon=True).start()
+        self.tick()
+
+    # ---------------------------------------------------------------- bar
+
+    def place_bar(self):
+        self.root.update_idletasks()
+        w = self.root.winfo_reqwidth()
+        x = (self.root.winfo_screenwidth() - w) // 2
+        self.root.geometry(f"+{x}+0")
+
+    def tick(self):
+        snap = self.store.snapshot()
+        waiting = sum(1 for s in snap if s["status"] == "waiting")
+        if waiting:
+            self.bar.config(text=f"⚠ {waiting} waiting — click", fg=ORANGE)
+        elif snap:
+            self.bar.config(text=f"✳ {len(snap)} active", fg=GREEN)
+        else:
+            self.bar.config(text="✳ AI Island", fg=FG3)
+        self.place_bar()
+        if self.store.changed.is_set():
+            self.store.changed.clear()
+            if self.panel:
+                self.render_panel()
+        self.root.after(500, self.tick)
+
+    def on_waiting(self, session):
+        beep()
+        self.root.after(0, self.show_panel)
+
+    # -------------------------------------------------------------- panel
+
+    def toggle_panel(self):
+        if self.panel:
+            self.hide_panel()
+        else:
+            self.pinned = True
+            self.show_panel()
+
+    def show_panel(self):
+        if self.panel:
+            self.render_panel()
+            return
+        self.panel = tk.Toplevel(self.root)
+        self.panel.overrideredirect(True)
+        self.panel.attributes("-topmost", True)
+        self.panel.configure(bg=BG)
+        self.frame = tk.Frame(self.panel, bg=BG, padx=10, pady=8)
+        self.frame.pack()
+        self.render_panel()
+
+    def hide_panel(self):
+        self.pinned = False
+        if self.panel:
+            self.panel.destroy()
+            self.panel = None
+
+    def render_panel(self):
+        if not self.panel:
+            return
+        for w in self.frame.winfo_children():
+            w.destroy()
+
+        head = tk.Frame(self.frame, bg=BG)
+        head.pack(fill="x", pady=(0, 6))
+        tk.Label(head, text="AI Island", bg=BG, fg=FG,
+                 font=("Segoe UI", 10, "bold")).pack(side="left")
+        parts = []
+        for agent, wins in self.usage.items():
+            txt = " ".join(f"{lbl} {int(round(pct))}%" for lbl, pct in wins)
+            parts.append(f"{AGENT_NAMES[agent]}: {txt}")
+        if parts:
+            tk.Label(head, text="   ".join(parts), bg=BG, fg=FG3,
+                     font=("Segoe UI", 8)).pack(side="left", padx=10)
+        tk.Button(head, text="✕", command=self.hide_panel, bg=BG, fg=FG3,
+                  relief="flat", font=("Segoe UI", 9)).pack(side="right")
+
+        snap = self.store.snapshot()
+        if not snap:
+            tk.Label(self.frame, text="No active agent sessions", bg=BG, fg=FG3,
+                     font=("Segoe UI", 9), pady=12).pack()
+        for s in snap:
+            self.render_card(s)
+
+        self.panel.update_idletasks()
+        w = self.panel.winfo_reqwidth()
+        x = (self.panel.winfo_screenwidth() - w) // 2
+        bar_h = self.root.winfo_height()
+        self.panel.geometry(f"+{x}+{bar_h + 4}")
+
+    def render_card(self, s):
+        card = tk.Frame(self.frame, bg=CARD, padx=8, pady=6)
+        card.pack(fill="x", pady=3)
+        top = tk.Frame(card, bg=CARD)
+        top.pack(fill="x")
+        title = s["label"] + (f" · {s['title']}" if s.get("title") else "")
+        tk.Label(top, text=title[:70], bg=CARD, fg=FG,
+                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(top, text="●", bg=CARD, fg=STATUS_COLOR.get(s["status"], FG3),
+                 font=("Segoe UI", 9)).pack(side="right")
+        tk.Label(top, text=AGENT_NAMES.get(s["agent"], s["agent"]), bg=BADGE.get(s["agent"], "#555"),
+                 fg=FG, font=("Segoe UI", 7, "bold"), padx=6, pady=1).pack(side="right", padx=4)
+
+        if s.get("user_prompt"):
+            tk.Label(card, text=("You: " + s["user_prompt"])[:90], bg=CARD, fg=FG2,
+                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
+        if s.get("activity") and s["status"] in ("working", "waiting"):
+            color = ORANGE if s["status"] == "waiting" else GREEN
+            tk.Label(card, text=s["activity"][:90], bg=CARD, fg=color,
+                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
+        elif s.get("assistant_reply"):
+            tk.Label(card, text=s["assistant_reply"][:90], bg=CARD, fg=FG3,
+                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
+
+        tasks = s.get("tasks") or []
+        if tasks:
+            done = sum(1 for t in tasks if t["status"] == "done")
+            prog = sum(1 for t in tasks if t["status"] == "in_progress")
+            tk.Label(card, text=f"Tasks: {done} done, {prog} in progress, "
+                                f"{len(tasks) - done - prog} open",
+                     bg=CARD, fg=FG3, font=("Segoe UI", 8), anchor="w").pack(fill="x")
+
+        p = s.get("pending")
+        if p:
+            box = tk.Frame(card, bg="#26211a", padx=6, pady=5)
+            box.pack(fill="x", pady=(4, 0))
+            tk.Label(box, text=f"✋ {p['tool_name']}", bg="#26211a", fg=ORANGE,
+                     font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
+            if p["summary"]:
+                tk.Label(box, text=p["summary"][:200], bg="#26211a", fg=FG2,
+                         font=("Consolas", 8), anchor="w", justify="left",
+                         wraplength=430).pack(fill="x")
+            btns = tk.Frame(box, bg="#26211a")
+            btns.pack(fill="x", pady=(4, 0))
+            rid = p["request_id"]
+            tk.Button(btns, text="✓ Allow", bg="#1f7a33", fg=FG, relief="flat",
+                      font=("Segoe UI", 9, "bold"), padx=14,
+                      command=lambda: self.store.resolve(rid, "allow")).pack(side="left", padx=(0, 6))
+            tk.Button(btns, text="✕ Deny", bg="#7a2626", fg=FG, relief="flat",
+                      font=("Segoe UI", 9, "bold"), padx=14,
+                      command=lambda: self.store.resolve(rid, "deny", "Denied from AI Island")
+                      ).pack(side="left")
+
+    # -------------------------------------------------------------- usage
+
+    def usage_loop(self):
+        while True:
+            self.usage = fetch_usage()
+            time.sleep(120)
+
+    def run(self):
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    if "--headless" in sys.argv:      # server + watchers only, for testing
+        store = Store()
+        start_server(store)
+        CodexWatcher(store).start()
+        AntigravityWatcher(store).start()
+        print(f"headless on 127.0.0.1: ready")
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+    else:
+        App().run()

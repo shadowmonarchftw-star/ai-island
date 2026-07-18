@@ -1,0 +1,166 @@
+"""AI Island universal hook adapter (Windows) — stdlib only.
+
+Usage in hook configs:  python C:\\path\\to\\adapter.py <claude|codex|gemini>
+Reads the agent's hook payload on stdin, POSTs a normalized event to the AI
+Island app, and for blocking hooks echoes the agent's decision JSON. Always
+exits 0; failures are logged to ~/.aiisland/adapter.log so a broken adapter
+never wedges the agent.
+"""
+import json
+import os
+import sys
+import urllib.request
+from datetime import datetime, timezone
+
+PORT = os.environ.get("ISLAND_PORT", "43117")
+URL = f"http://127.0.0.1:{PORT}/event"
+LOG = os.path.join(os.path.expanduser("~"), ".aiisland", "adapter.log")
+
+
+def log(msg):
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {msg}\n")
+    except OSError:
+        pass
+
+
+TYPE_MAPS = {
+    "claude": {
+        "SessionStart": "session_start", "SessionEnd": "session_end",
+        "PreToolUse": "tool_start", "PermissionRequest": "permission_request",
+        "PostToolUse": "tool_end", "Notification": "notification",
+        "Stop": "notification", "UserPromptSubmit": "notification",
+    },
+    "codex": {
+        "SessionStart": "session_start", "PreToolUse": "tool_start",
+        "PermissionRequest": "permission_request", "PostToolUse": "tool_end",
+        "Stop": "notification", "UserPromptSubmit": "notification",
+    },
+    "gemini": {
+        "SessionStart": "session_start", "SessionEnd": "session_end",
+        "BeforeTool": "tool_start", "AfterTool": "tool_end",
+        "Notification": "notification", "BeforeAgent": "notification",
+        "AfterAgent": "notification",
+    },
+}
+AGENT_ID = {"claude": "claude-code", "codex": "codex", "gemini": "gemini"}
+
+
+def summary_of(tool_input):
+    cmd = tool_input.get("command")
+    if isinstance(cmd, list):
+        return " ".join(str(c) for c in cmd)[:300]
+    for key in ("command", "file_path", "path", "prompt", "url", "pattern",
+                "description", "patch"):
+        v = tool_input.get(key)
+        if isinstance(v, str) and v:
+            return v[:300]
+    s = json.dumps(tool_input)
+    return s[:300] if s != "{}" else ""
+
+
+def build_event(agent, p):
+    hook = p.get("hook_event_name", "")
+    tmap = TYPE_MAPS[agent]
+    if hook not in tmap:
+        return None, None
+    tool_input = p.get("tool_input") or {}
+    ev = {
+        "agent": AGENT_ID[agent],
+        "session_id": p.get("session_id") or p.get("thread_id") or "unknown",
+        "event_type": tmap[hook],
+        "tool_name": p.get("tool_name"),
+        "tool_input_summary": summary_of(tool_input),
+        "cwd": p.get("cwd"),
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if hook == "SessionStart" and p.get("session_title"):
+        ev["session_title"] = p["session_title"][:120]
+    elif hook == "UserPromptSubmit":
+        ev["user_prompt"] = (p.get("prompt") or "")[:300]
+    elif hook == "BeforeAgent":
+        ev["user_prompt"] = (p.get("prompt") or "")[:300]
+    elif hook == "AfterAgent":
+        ev["status"] = "done"
+        if p.get("prompt_response"):
+            ev["assistant_reply"] = p["prompt_response"][:500]
+    elif hook == "Stop":
+        ev["status"] = "done"
+        if p.get("last_assistant_message"):
+            ev["assistant_reply"] = p["last_assistant_message"][:500]
+    elif hook == "Notification":
+        ntype = p.get("notification_type", "")
+        if ntype in ("permission_prompt", "idle_prompt", "agent_needs_input",
+                     "elicitation_dialog", "ToolPermission"):
+            ev["status"] = "waiting"
+        elif ntype == "agent_completed":
+            ev["status"] = "done"
+        ev["tool_input_summary"] = (p.get("message") or "")[:300]
+    elif hook == "PreToolUse" and p.get("tool_name") in ("TodoWrite", "update_plan"):
+        smap = {"completed": "done", "in_progress": "in_progress", "pending": "open"}
+        items = tool_input.get("todos") or tool_input.get("plan") or []
+        if isinstance(items, list):
+            ev["tasks"] = [
+                {"subject": (t.get("content") or t.get("step") or t.get("subject") or "")[:120],
+                 "status": smap.get(t.get("status"), "open")}
+                for t in items if isinstance(t, dict)][:20]
+    return ev, hook
+
+
+def decision_json(agent, hook, resp):
+    d = resp.get("decision")
+    if d not in ("allow", "deny"):
+        return None
+    if agent == "gemini" and hook == "BeforeTool":
+        out = {"decision": d}
+        if d == "deny":
+            out["reason"] = resp.get("reason") or "Denied from AI Island"
+        return out
+    if hook == "PermissionRequest":
+        dec = {"behavior": d}
+        if d == "deny" and agent == "codex":
+            dec["message"] = resp.get("reason") or "Denied from AI Island"
+        return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                      "decision": dec}}
+    return None
+
+
+def main():
+    if os.environ.get("AI_ISLAND_SKIP") or os.environ.get("OPEN_ISLAND_SKIP_HOOKS"):
+        return
+    agent = sys.argv[1] if len(sys.argv) > 1 else ""
+    if agent not in TYPE_MAPS:
+        log(f"bad agent arg: {agent!r}")
+        return
+    raw = sys.stdin.read()
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        log(f"[{agent}] unparseable payload: {raw[:200]}")
+        return
+    ev, hook = build_event(agent, payload)
+    if ev is None:
+        return
+    # Blocking hooks may sit until the user notices — give them an hour.
+    max_wait = 3550 if hook in ("PermissionRequest", "BeforeTool") else 590
+    try:
+        req = urllib.request.Request(URL, data=json.dumps(ev).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=max_wait) as r:
+            resp = json.load(r)
+    except Exception as e:
+        log(f"[{agent}] AI Island unreachable: {e}")
+        return
+    out = decision_json(agent, hook, resp)
+    if out:
+        print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        log(f"adapter crash: {e}")
+    sys.exit(0)
