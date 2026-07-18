@@ -23,6 +23,10 @@ final class PanelController {
     private let store: EventStore
     private var cancellables: Set<AnyCancellable> = []
     private var collapseWork: DispatchWorkItem?
+    /// Set when a collapse animation starts; implicit layouts must not shrink
+    /// the window until it finishes, or the animating content gets clipped
+    /// and the bar appears to jump sideways.
+    private var collapseStartedAt: Date?
 
     init(store: EventStore, usageMonitor: UsageMonitor) {
         self.store = store
@@ -49,12 +53,15 @@ final class PanelController {
                 guard let self else { return }
                 if expanded {
                     // Grow the window first so the content can spring in.
+                    self.collapseStartedAt = nil
                     self.layout(expanded: true)
                     self.panel.makeKey()
                 } else {
                     // Let the collapse animation play before shrinking.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { [weak self] in
+                    self.collapseStartedAt = Date()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
                         guard let self, !self.state.expanded else { return }
+                        self.collapseStartedAt = nil
                         self.layout(expanded: false)
                     }
                 }
@@ -119,6 +126,12 @@ final class PanelController {
     }
 
     func layout(expanded: Bool? = nil) {
+        // Implicit relayouts (store updates) must not shrink the window while
+        // the collapse animation is still playing.
+        if expanded == nil, let started = collapseStartedAt,
+           Date().timeIntervalSince(started) < 0.32 {
+            return
+        }
         guard let screen else { return }
         let m = Self.notchMetrics(screen)
         let isExpanded = expanded ?? state.expanded
