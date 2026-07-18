@@ -8,6 +8,8 @@ final class NotchState: ObservableObject {
     @Published var expanded = false
     /// User clicked the menu-bar icon / bar: stay open until unpinned.
     @Published var pinned = false
+    /// One-shot attention bounce of the closed bar (needs-input pop).
+    @Published var popping = false
 }
 
 /// Persistent island hugging the notch: an always-visible black bar flush with
@@ -44,8 +46,18 @@ final class PanelController {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] expanded in
-                self?.layout(expanded: expanded)
-                if expanded { self?.panel.makeKey() }
+                guard let self else { return }
+                if expanded {
+                    // Grow the window first so the content can spring in.
+                    self.layout(expanded: true)
+                    self.panel.makeKey()
+                } else {
+                    // Let the collapse animation play before shrinking.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { [weak self] in
+                        guard let self, !self.state.expanded else { return }
+                        self.layout(expanded: false)
+                    }
+                }
             }
             .store(in: &cancellables)
         // Content growth/shrink while expanded (rows appearing etc.).
@@ -96,8 +108,12 @@ final class PanelController {
         show()
     }
 
-    /// Waiting session appeared — pop open.
+    /// Waiting session appeared — bounce the bar, then open.
     func expandForAttention() {
+        state.popping = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.state.popping = false
+        }
         state.expanded = true
         show()
     }
@@ -159,20 +175,39 @@ struct NotchRootView: View {
         return (30, 170, false)
     }
 
+    @State private var hovering = false
+
+    /// Island motion language: soft spring for open/close, snappier
+    /// under-damped spring for the attention pop.
+    static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
+    static let popSpring = Animation.spring(response: 0.3, dampingFraction: 0.5)
+
     var body: some View {
         let m = metrics
         VStack(spacing: 0) {
             notchBar(m)
+                .scaleEffect(barScale, anchor: .top)
+                .animation(Self.popSpring, value: state.popping)
+                .animation(Self.openSpring, value: hovering)
             if state.expanded {
                 IslandPanelView(store: store, usageMonitor: usageMonitor)
                     .padding(.top, 6)
-                    .transition(.opacity)
+                    .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
             }
         }
         .fixedSize()
-        .onHover { NotchRootView.hoverSink?($0) }
-        .animation(.easeOut(duration: 0.15), value: state.expanded)
+        .onHover { inside in
+            hovering = inside
+            NotchRootView.hoverSink?(inside)
+        }
+        .animation(Self.openSpring, value: state.expanded)
         .environment(\.colorScheme, .dark)
+    }
+
+    private var barScale: CGFloat {
+        if state.popping { return 1.07 }
+        if hovering && !state.expanded { return 1.04 }
+        return 1.0
     }
 
     private func notchBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
@@ -217,13 +252,15 @@ struct NotchRootView: View {
     private var rightWing: some View {
         HStack(spacing: 4) {
             if store.waitingCount > 0 {
-                HStack(spacing: 2) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 8, weight: .bold))
-                    Text("\(store.waitingCount)")
-                        .font(.system(size: 9, weight: .heavy))
+                BreathingView {
+                    HStack(spacing: 2) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("\(store.waitingCount)")
+                            .font(.system(size: 9, weight: .heavy))
+                    }
+                    .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
                 }
-                .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
             } else if store.activeCount > 0 {
                 HStack(spacing: 2) {
                     Circle()
@@ -237,5 +274,21 @@ struct NotchRootView: View {
             Spacer(minLength: 2)
         }
         .padding(.leading, 4)
+    }
+}
+
+/// Breathing 0.35↔1.0 opacity pulse for needs-attention chrome.
+struct BreathingView<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var pulse = false
+
+    var body: some View {
+        content
+            .opacity(pulse ? 1.0 : 0.35)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
     }
 }

@@ -449,10 +449,24 @@ struct IslandPanelView: View {
             .background(Capsule().fill(Palette.badge(for: agent)))
     }
 
+    @ViewBuilder
     private func statusDot(_ status: SessionStatus) -> some View {
-        Circle()
-            .fill(dotColor(status))
-            .frame(width: 9, height: 9)
+        if status == .waiting || status == .working {
+            // Live sine pulse — scale swell, plus opacity breathing when waiting.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let pulse = (sin(context.date.timeIntervalSinceReferenceDate * 3.2) + 1) / 2
+                Circle()
+                    .fill(dotColor(status))
+                    .frame(width: 9, height: 9)
+                    .scaleEffect(1 + pulse * 0.18)
+                    .opacity(status == .waiting ? 0.55 + pulse * 0.45 : 1)
+            }
+            .frame(width: 11, height: 11)
+        } else {
+            Circle()
+                .fill(dotColor(status))
+                .frame(width: 9, height: 9)
+        }
     }
 
     private func dotColor(_ status: SessionStatus) -> Color {
