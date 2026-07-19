@@ -99,9 +99,13 @@ final class EventStore: ObservableObject {
         case .notification:
             switch event.status {
             case "done":
-                session.status = .done
-                session.currentActivity = nil
-            case "working": session.status = .working
+                // Never mask a live pending approval with "done".
+                if session.pending == nil {
+                    session.status = .done
+                    session.currentActivity = nil
+                }
+            case "working":
+                if session.pending == nil { session.status = .working }
             case "waiting":
                 session.status = .waiting
                 session.currentActivity = "Waiting for your input"

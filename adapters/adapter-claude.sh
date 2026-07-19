@@ -136,7 +136,8 @@ elif hook == "PreToolUse" and p.get("tool_name") == "TodoWrite":
         ][:20]
 elif hook == "Notification":
     ntype = p.get("notification_type", "")
-    if ntype in ("permission_prompt", "idle_prompt", "agent_needs_input", "elicitation_dialog"):
+    # idle_prompt just means "turn over, user typing next" — NOT attention.
+    if ntype in ("permission_prompt", "agent_needs_input", "elicitation_dialog"):
         event["status"] = "waiting"
     elif ntype == "agent_completed":
         event["status"] = "done"
