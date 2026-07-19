@@ -7,13 +7,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var codexWatcher: CodexWatcher!
     private var antigravityWatcher: AntigravityWatcher!
     private var server: HTTPServer!
-    private var panel: PanelController!
+    private var panel: PanelController?
     private var notifier: Notifier!
     private var usageMonitor: UsageMonitor!
     private let settingsController = SettingsWindowController()
     let updateChecker = UpdateChecker()
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private var cancellable: AnyCancellable?
+    /// Smoke-test mode: server + store + watchers only, no UI, no network extras.
+    private let headless = ProcessInfo.processInfo.environment["ISLAND_HEADLESS"] != nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single-instance guard: if another AI Island already answers on the
@@ -23,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         URLSession.shared.dataTask(with: req) { data, _, _ in
             if let data,
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               obj["app"] as? String == "AIIsland" {
+               obj["app"] as? String == "AIIsland",
+               obj["instance"] as? String != HTTPServer.instanceID {
                 DispatchQueue.main.async {
                     Log.info("another instance is running — quitting this copy")
                     NSApp.terminate(nil)
@@ -31,43 +34,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }.resume()
 
-        notifier = Notifier()
-        usageMonitor = UsageMonitor()
-        usageMonitor.start()
-        panel = PanelController(store: store, usageMonitor: usageMonitor)
+        if !headless {
+            notifier = Notifier()
+            usageMonitor = UsageMonitor()
+            usageMonitor.start()
+            panel = PanelController(store: store, usageMonitor: usageMonitor)
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "circle.grid.2x2",
-                accessibilityDescription: "AI Island"
-            )
-            button.imagePosition = .imageLeft
-            button.target = self
-            button.action = #selector(toggle)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        }
-
-        NotchRootView.hoverSink = { [weak self] inside in
-            self?.panel.hoverChanged(inside)
-        }
-        store.onWaiting = { [weak self] session in
-            self?.notifier.sessionNeedsInput(session)
-            self?.panel.expandForAttention()
-        }
-        store.onChange = { [weak self] in
-            self?.refreshStatusItem()
-            if self?.panel.isVisible == true { self?.panel.layout() }
-        }
-        // Rows added/removed/renamed via @Published — keep panel sized.
-        cancellable = store.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] in
-                DispatchQueue.main.async {
-                    if self?.panel.isVisible == true { self?.panel.layout() }
-                    self?.refreshStatusItem()
-                }
+            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            if let button = statusItem?.button {
+                button.image = NSImage(
+                    systemSymbolName: "circle.grid.2x2",
+                    accessibilityDescription: "AI Island"
+                )
+                button.imagePosition = .imageLeft
+                button.target = self
+                button.action = #selector(toggle)
+                button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             }
+
+            NotchRootView.hoverSink = { [weak self] inside in
+                self?.panel?.hoverChanged(inside)
+            }
+            store.onWaiting = { [weak self] session in
+                self?.notifier.sessionNeedsInput(session)
+                self?.panel?.expandForAttention()
+            }
+            store.onChange = { [weak self] in
+                self?.refreshStatusItem()
+                if self?.panel?.isVisible == true { self?.panel?.layout() }
+            }
+            // Rows added/removed/renamed via @Published — keep panel sized.
+            cancellable = store.objectWillChange
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] in
+                    DispatchQueue.main.async {
+                        if self?.panel?.isVisible == true { self?.panel?.layout() }
+                        self?.refreshStatusItem()
+                    }
+                }
+        }
 
         server = HTTPServer(store: store)
         do {
@@ -86,16 +91,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         antigravityWatcher.start()
         store.restore()
         store.startLivenessTimer()
+        guard !headless else { return }
         updateChecker.start()
         SettingsView.sharedUpdateChecker = updateChecker
         SettingsView.sharedStore = store
         NotificationCenter.default.addObserver(
             forName: .init("islandHiddenChanged"), object: nil, queue: .main
         ) { [weak self] _ in
-            self?.panel.applyHiddenPreference()
+            self?.panel?.applyHiddenPreference()
         }
         refreshStatusItem()
-        panel.show()   // island is persistent — visible from launch
+        panel?.show()   // island is persistent — visible from launch
     }
 
     @objc private func toggle() {
@@ -104,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMenu()
             return
         }
-        panel.toggle()
+        panel?.toggle()
     }
 
     private func showMenu() {
@@ -116,15 +122,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in menu.items { item.target = item.action == #selector(NSApplication.terminate(_:)) ? NSApp : self }
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil   // restore left-click action behavior
+        statusItem?.menu = menu
+        statusItem?.button?.performClick(nil)
+        statusItem?.menu = nil   // restore left-click action behavior
     }
 
-    @objc private func menuToggle() { panel.toggle() }
+    @objc private func menuToggle() { panel?.toggle() }
     @objc private func menuHide() {
         PanelController.islandHidden.toggle()
-        panel.applyHiddenPreference()
+        panel?.applyHiddenPreference()
     }
     @objc private func menuSettings() { settingsController.show() }
 

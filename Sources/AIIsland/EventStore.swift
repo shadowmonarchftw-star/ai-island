@@ -221,9 +221,12 @@ final class EventStore: ObservableObject {
         let history: [PersistedHistoryItem]
     }
 
-    private static let persistPath = (
-        "~/Library/Application Support/AIIsland/sessions.json" as NSString
-    ).expandingTildeInPath
+    private static let persistPath: String = {
+        if let dir = ProcessInfo.processInfo.environment["ISLAND_STATE_DIR"] {
+            return dir + "/sessions.json"
+        }
+        return ("~/Library/Application Support/AIIsland/sessions.json" as NSString).expandingTildeInPath
+    }()
 
     private var saveWork: DispatchWorkItem?
 
@@ -293,21 +296,25 @@ final class EventStore: ObservableObject {
     /// the agent's PID (kill-0 probe); watcher sessions follow their host
     /// app's NSRunningApplication presence.
     func startLivenessTimer() {
-        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            self?.evictDeadSessions()
+        // ISLAND_LIVENESS_FAST shortens the cycle for the smoke-test suite.
+        let fast = ProcessInfo.processInfo.environment["ISLAND_LIVENESS_FAST"] != nil
+        Timer.scheduledTimer(withTimeInterval: fast ? 2 : 10, repeats: true) { [weak self] _ in
+            self?.evictDeadSessions(grace: fast ? 3 : 20)
         }
     }
 
-    private func evictDeadSessions() {
+    private func evictDeadSessions(grace: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(.main))
         var removed = false
         for session in sessions {
             // Grace period so brand-new sessions aren't judged mid-handshake.
-            guard Date().timeIntervalSince(session.lastActivity) > 20 else { continue }
+            let idle = Date().timeIntervalSince(session.lastActivity)
+            guard idle > grace else { continue }
             var dead = false
             if let pid = session.agentPid {
                 dead = kill(pid_t(pid), 0) != 0 && errno == ESRCH
-            } else if let origin = session.origin,
+            } else if idle > 300,   // host-app absence is a slow signal, not proof of death
+                      let origin = session.origin,
                       [.codexDesktop, .antigravity, .antigravityIDE, .claudeDesktop].contains(origin),
                       let bundleID = origin.bundleID {
                 dead = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty

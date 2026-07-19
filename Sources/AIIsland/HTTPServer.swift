@@ -5,7 +5,11 @@ import Network
 /// adapters and debug tooling need; connections for permission requests are
 /// held open until the user decides.
 final class HTTPServer {
-    static let port: UInt16 = 43117
+    static let port: UInt16 = ProcessInfo.processInfo.environment["ISLAND_PORT"]
+        .flatMap(UInt16.init) ?? 43117
+    /// Distinguishes this process in /health so the single-instance guard
+    /// can never mistake its own server for a rival's.
+    static let instanceID = UUID().uuidString
 
     private let store: EventStore
     private var listener: NWListener?
@@ -82,7 +86,8 @@ final class HTTPServer {
     private func route(_ req: HTTPRequest, _ conn: NWConnection) {
         switch (req.method, req.path) {
         case ("GET", "/health"):
-            respond(conn, status: 200, body: ["ok": true, "app": "AIIsland"])
+            respond(conn, status: 200, body: ["ok": true, "app": "AIIsland",
+                                             "instance": Self.instanceID])
 
         case ("GET", "/sessions"):
             DispatchQueue.main.async {
