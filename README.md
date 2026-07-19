@@ -22,14 +22,32 @@ Adapter scripts block on the HTTP call; the app holds the response open until yo
 
 ## Install
 
+**One command (recommended):**
+
+macOS (builds locally — no Gatekeeper warnings; needs Xcode Command Line Tools):
+```bash
+curl -fsSL https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.sh | bash
+```
+
+Windows (runs from source — no SmartScreen; needs Python 3.9+ on PATH):
+```powershell
+irm https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.ps1 | iex
+```
+
+Re-run either command to update. Uninstall instructions print at the end of each install.
+
+**From a checkout:**
+
 ```bash
 # 1. Build the menu-bar app (dist/AIIsland.app)
 scripts/make-app.sh                  # add --install-login for start-at-login
 open dist/AIIsland.app
 
-# 2. Wire the hooks into all three agents (backs up each config to .bak first)
+# 2. Wire the hooks into the agents (backs up each config to .bak first)
 scripts/install-hooks.sh             # --dry-run to preview, --uninstall to remove
 ```
+
+**Prebuilt installers:** `scripts/package-dmg.sh` produces the macOS dmg (Apple Silicon; unsigned — right-click → Open or Settings → Open Anyway once). Windows exe: run `windows/build-exe.bat` on any Windows machine with Python (`pip install pyinstaller`), ship `dist\AIIsland.exe` (unsigned — SmartScreen → More info → Run anyway once).
 
 After install, run `/hooks` inside Codex CLI once to trust the new hooks. The installer also enables Codex's hook feature flag (`[features] hooks = true` in `~/.codex/config.toml`) — without it Codex silently ignores `hooks.json`.
 
