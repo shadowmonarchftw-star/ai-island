@@ -23,10 +23,6 @@ final class PanelController {
     private let store: EventStore
     private var cancellables: Set<AnyCancellable> = []
     private var collapseWork: DispatchWorkItem?
-    /// Set when a collapse animation starts; implicit layouts must not shrink
-    /// the window until it finishes, or the animating content gets clipped
-    /// and the bar appears to jump sideways.
-    private var collapseStartedAt: Date?
 
     init(store: EventStore, usageMonitor: UsageMonitor) {
         self.store = store
@@ -51,20 +47,12 @@ final class PanelController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] expanded in
                 guard let self else { return }
-                if expanded {
-                    // Grow the window first so the content can spring in.
-                    self.collapseStartedAt = nil
-                    self.layout(expanded: true)
-                    self.panel.makeKey()
-                } else {
-                    // Let the collapse animation play before shrinking.
-                    self.collapseStartedAt = Date()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
-                        guard let self, !self.state.expanded else { return }
-                        self.collapseStartedAt = nil
-                        self.layout(expanded: false)
-                    }
-                }
+                // Window geometry changes instantly in both directions — only
+                // content animates. Deferred shrinking (to let the collapse
+                // spring play) mis-centered the bar; instant resize is the
+                // behavior that has always been correct.
+                self.layout(expanded: expanded)
+                if expanded { self.panel.makeKey() }
             }
             .store(in: &cancellables)
         // Content growth/shrink while expanded (rows appearing etc.).
@@ -78,9 +66,17 @@ final class PanelController {
 
     // MARK: - Geometry
 
-    /// Built-in (notched) screen if present, else main.
+    /// Deterministic screen pick: notched display, else the built-in panel,
+    /// else main. Never varies with which window is key, so the island can't
+    /// drift between layouts.
     private var screen: NSScreen? {
-        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
+        let screens = NSScreen.screens
+        if let notched = screens.first(where: { $0.safeAreaInsets.top > 0 }) { return notched }
+        if let builtin = screens.first(where: { s in
+            guard let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
+            return CGDisplayIsBuiltin(id) != 0
+        }) { return builtin }
+        return NSScreen.main ?? screens.first
     }
 
     /// (barHeight, notchWidth, hasNotch) for the target screen. The bar always
@@ -126,20 +122,23 @@ final class PanelController {
     }
 
     func layout(expanded: Bool? = nil) {
-        // Implicit relayouts (store updates) must not shrink the window while
-        // the collapse animation is still playing.
-        if expanded == nil, let started = collapseStartedAt,
-           Date().timeIntervalSince(started) < 0.32 {
-            return
-        }
         guard let screen else { return }
         let m = Self.notchMetrics(screen)
         let isExpanded = expanded ?? state.expanded
 
-        hosting.layoutSubtreeIfNeeded()
-        let fit = hosting.fittingSize
-        let width = max(fit.width, m.notchWidth + 2 * NotchRootView.wingWidth)
-        let height = isExpanded ? fit.height : m.barHeight
+        // Widths are fixed per mode — never derived from fittingSize, which
+        // still includes mid-transition content and would mis-center the bar.
+        let collapsedWidth = m.notchWidth + 2 * NotchRootView.wingWidth
+        let expandedWidth = max(collapsedWidth, 480)
+        let width = isExpanded ? expandedWidth : collapsedWidth
+
+        let height: CGFloat
+        if isExpanded {
+            hosting.layoutSubtreeIfNeeded()
+            height = min(hosting.fittingSize.height, screen.frame.height * 0.75)
+        } else {
+            height = m.barHeight
+        }
 
         // Always flush with the physical top — the bar overlays the menu-bar
         // strip (window level > menu bar), hugging the notch when present.
@@ -205,7 +204,13 @@ struct NotchRootView: View {
             if state.expanded {
                 IslandPanelView(store: store, usageMonitor: usageMonitor)
                     .padding(.top, 6)
-                    .transition(.scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                    // Springy grow on open; plain fast fade on close because
+                    // the window shrinks instantly and would clip a long
+                    // removal animation.
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.92, anchor: .top).combined(with: .opacity),
+                        removal: .opacity
+                    ))
             }
         }
         .fixedSize()
