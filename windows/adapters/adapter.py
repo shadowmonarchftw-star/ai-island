@@ -44,8 +44,17 @@ TYPE_MAPS = {
         "Notification": "notification", "BeforeAgent": "notification",
         "AfterAgent": "notification",
     },
+    "cursor": {
+        "beforeSubmitPrompt": "notification",
+        "beforeShellExecution": "permission_request",
+        "beforeMCPExecution": "permission_request",
+        "beforeReadFile": "tool_start",
+        "afterFileEdit": "tool_end",
+        "stop": "notification",
+    },
 }
-AGENT_ID = {"claude": "claude-code", "codex": "codex", "gemini": "gemini"}
+AGENT_ID = {"claude": "claude-code", "codex": "codex", "gemini": "gemini",
+            "cursor": "cursor"}
 
 
 def summary_of(tool_input):
@@ -67,15 +76,34 @@ def build_event(agent, p):
     if hook not in tmap:
         return None, None
     tool_input = p.get("tool_input") or {}
+    roots = p.get("workspace_roots") or []
     ev = {
         "agent": AGENT_ID[agent],
-        "session_id": p.get("session_id") or p.get("thread_id") or "unknown",
+        "session_id": p.get("session_id") or p.get("conversation_id")
+                      or p.get("thread_id") or "unknown",
         "event_type": tmap[hook],
         "tool_name": p.get("tool_name"),
         "tool_input_summary": summary_of(tool_input),
-        "cwd": p.get("cwd"),
+        "cwd": p.get("cwd") or (roots[0] if roots else None),
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    ppid = os.getppid()
+    if ppid > 1:
+        ev["agent_pid"] = ppid
+    if agent == "cursor":
+        if hook == "beforeSubmitPrompt":
+            ev["user_prompt"] = (p.get("prompt") or "")[:300]
+        elif hook == "beforeShellExecution":
+            ev["tool_name"] = "Shell"
+            ev["tool_input_summary"] = (p.get("command") or "")[:300]
+        elif hook == "beforeMCPExecution":
+            ev["tool_name"] = "MCP: " + (p.get("tool_name") or p.get("server") or "tool")
+        elif hook in ("beforeReadFile", "afterFileEdit"):
+            ev["tool_name"] = "Read" if hook == "beforeReadFile" else "Edit"
+            ev["tool_input_summary"] = (p.get("file_path") or "")[:300]
+        elif hook == "stop":
+            ev["status"] = "done"
+        return ev, hook
     if hook == "SessionStart" and p.get("session_title"):
         ev["session_title"] = p["session_title"][:120]
     elif hook == "UserPromptSubmit":
@@ -113,6 +141,11 @@ def decision_json(agent, hook, resp):
     d = resp.get("decision")
     if d not in ("allow", "deny"):
         return None
+    if agent == "cursor" and hook in ("beforeShellExecution", "beforeMCPExecution"):
+        out = {"continue": True, "permission": d}
+        if d == "deny":
+            out["agentMessage"] = resp.get("reason") or "Denied from AI Island"
+        return out
     if agent == "gemini" and hook == "BeforeTool":
         out = {"decision": d}
         if d == "deny":
@@ -144,7 +177,8 @@ def main():
     if ev is None:
         return
     # Blocking hooks may sit until the user notices — give them an hour.
-    max_wait = 3550 if hook in ("PermissionRequest", "BeforeTool") else 590
+    max_wait = 3550 if hook in ("PermissionRequest", "BeforeTool",
+                                "beforeShellExecution", "beforeMCPExecution") else 590
     try:
         req = urllib.request.Request(URL, data=json.dumps(ev).encode(),
                                      headers={"Content-Type": "application/json"})

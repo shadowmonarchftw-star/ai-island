@@ -7,6 +7,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+VER=$(cat "$REPO_DIR/VERSION" 2>/dev/null || echo 1.0.0)
 STAGE="$REPO_DIR/dist/dmg-stage"
 APP="$STAGE/AIIsland.app"
 DMG="$REPO_DIR/dist/AIIsland.dmg"
@@ -40,7 +41,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleName</key><string>AI Island</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleShortVersionString</key><string>$VER</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>

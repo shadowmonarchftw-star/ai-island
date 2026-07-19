@@ -141,6 +141,37 @@ export default async ({ client, serverUrl }) => {
         }
         if (t === "permission.replied" && p.sessionID) {
           await post(makeEvent("tool_end", p.sessionID, sessionCwd.get(p.sessionID)));
+          return;
+        }
+
+        // Question — options render on the island; the chosen label comes
+        // back as {decision:"deny", reason} and is relayed as the answer.
+        if (t === "question.asked" && p.id && p.sessionID) {
+          const cwd = sessionCwd.get(p.sessionID);
+          const q = Array.isArray(p.questions) && p.questions[0] ? p.questions[0] : {};
+          const options = Array.isArray(q.options)
+            ? q.options.map(o => (typeof o === "string" ? o : (o?.label || o?.text || ""))).filter(Boolean).slice(0, 6)
+            : [];
+          post(makeEvent("permission_request", p.sessionID, cwd, {
+            tool_name: "Question",
+            tool_input_summary: (q.question || q.title || "OpenCode has a question").slice(0, 300),
+            question_options: options,
+          }), 3550_000).then(async (resp) => {
+            const d = resp?.decision;
+            if (d !== "deny" || !resp.reason) return; // silent → OpenCode's own prompt
+            const answer = resp.reason.replace(/^The user answered: /, "");
+            try {
+              await internalFetch(new Request(`http://localhost:${serverPort}/question/${p.id}/reply`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ answers: [[answer]] }),
+              }));
+            } catch {}
+          });
+          return;
+        }
+        if ((t === "question.replied" || t === "question.rejected") && p.sessionID) {
+          await post(makeEvent("tool_end", p.sessionID, sessionCwd.get(p.sessionID)));
         }
       } catch {}
     },

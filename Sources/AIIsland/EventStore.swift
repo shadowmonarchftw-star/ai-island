@@ -23,6 +23,10 @@ final class EventStore: ObservableObject {
         dispatchPrecondition(condition: .onQueue(.main))
 
         let key = "\(event.agent.rawValue):\(event.sessionId)"
+        if ignoredSessionIDs.contains(key) {
+            respond(.none, nil)
+            return
+        }
         var session = sessions.first(where: { $0.id == key }) ?? Session(
             id: key,
             agent: event.agent,
@@ -121,6 +125,7 @@ final class EventStore: ObservableObject {
                 toolName: event.toolName ?? "unknown tool",
                 summary: event.toolInputSummary ?? "",
                 receivedAt: Date(),
+                options: event.questionOptions ?? [],
                 respond: respond
             )
             session.pending = request
@@ -167,11 +172,120 @@ final class EventStore: ObservableObject {
         guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
         sessions[idx].pending?.respond(.none, nil)
         sessions.remove(at: idx)
+        scheduleSave()
         onChange?()
+    }
+
+    // MARK: - Persistent ignore list
+
+    private(set) var ignoredSessionIDs: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "ignoredSessions") ?? [])
+
+    func ignore(sessionID: String) {
+        ignoredSessionIDs.insert(sessionID)
+        UserDefaults.standard.set(Array(ignoredSessionIDs), forKey: "ignoredSessions")
+        remove(sessionID: sessionID)
+    }
+
+    func unignore(sessionID: String) {
+        ignoredSessionIDs.remove(sessionID)
+        UserDefaults.standard.set(Array(ignoredSessionIDs), forKey: "ignoredSessions")
     }
 
     /// First session currently waiting — target of global allow/deny shortcuts.
     var firstWaiting: Session? { sessions.first { $0.pending != nil } }
+
+    // MARK: - Persistence (board survives app restarts)
+
+    private struct PersistedHistoryItem: Codable {
+        let kind: String
+        let text: String
+        let time: Date
+    }
+
+    private struct PersistedSession: Codable {
+        let id: String
+        let agent: String
+        let sessionId: String
+        let cwd: String
+        let customLabel: String?
+        let status: String
+        let lastToolName: String?
+        let lastActivity: Date
+        let title: String?
+        let lastUserPrompt: String?
+        let lastAssistantReply: String?
+        let tasks: [TaskItem]
+        let origin: String?
+        let agentPid: Int?
+        let history: [PersistedHistoryItem]
+    }
+
+    private static let persistPath = (
+        "~/Library/Application Support/AIIsland/sessions.json" as NSString
+    ).expandingTildeInPath
+
+    private var saveWork: DispatchWorkItem?
+
+    /// Debounced snapshot; pending requests are intentionally not persisted
+    /// (their HTTP connections die with the process).
+    func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    private func saveNow() {
+        let items = sessions.map { s in
+            PersistedSession(
+                id: s.id, agent: s.agent.rawValue, sessionId: s.sessionId,
+                cwd: s.cwd, customLabel: s.customLabel,
+                status: s.status.rawValue, lastToolName: s.lastToolName,
+                lastActivity: s.lastActivity, title: s.title,
+                lastUserPrompt: s.lastUserPrompt,
+                lastAssistantReply: s.lastAssistantReply,
+                tasks: s.tasks, origin: s.origin?.rawValue, agentPid: s.agentPid,
+                history: s.history.map { PersistedHistoryItem(kind: $0.kind, text: $0.text, time: $0.time) }
+            )
+        }
+        do {
+            let dir = (Self.persistPath as NSString).deletingLastPathComponent
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(items)
+            try data.write(to: URL(fileURLWithPath: Self.persistPath), options: .atomic)
+        } catch {
+            Log.error("persist failed: \(error)")
+        }
+    }
+
+    /// Restores sessions newer than 48h. Waiting becomes working (the held
+    /// request is gone); liveness prunes dead ones shortly after.
+    func restore() {
+        guard let data = FileManager.default.contents(atPath: Self.persistPath),
+              let items = try? JSONDecoder().decode([PersistedSession].self, from: data) else { return }
+        let cutoff = Date().addingTimeInterval(-48 * 3600)
+        for p in items where p.lastActivity > cutoff {
+            guard let agent = AgentKind(rawValue: p.agent),
+                  !ignoredSessionIDs.contains(p.id),
+                  !sessions.contains(where: { $0.id == p.id }) else { continue }
+            var status = SessionStatus(rawValue: p.status) ?? .idle
+            if status == .waiting { status = .working }
+            sessions.append(Session(
+                id: p.id, agent: agent, sessionId: p.sessionId, cwd: p.cwd,
+                customLabel: p.customLabel, status: status,
+                lastToolName: p.lastToolName, lastActivity: p.lastActivity,
+                terminalPid: nil, pending: nil, title: p.title,
+                lastUserPrompt: p.lastUserPrompt,
+                lastAssistantReply: p.lastAssistantReply, tasks: p.tasks,
+                origin: p.origin.flatMap(SessionOrigin.init(rawValue:)),
+                history: p.history.map { HistoryItem(kind: $0.kind, text: $0.text, time: $0.time) },
+                currentActivity: nil, agentPid: p.agentPid
+            ))
+        }
+        sessions.sort { $0.lastActivity > $1.lastActivity }
+        onChange?()
+    }
 
     // MARK: - Liveness
 
@@ -205,7 +319,10 @@ final class EventStore: ObservableObject {
                 removed = true
             }
         }
-        if removed { onChange?() }
+        if removed {
+            scheduleSave()
+            onChange?()
+        }
     }
 
     // MARK: - Debug/JSON dump for GET /sessions
@@ -291,5 +408,6 @@ final class EventStore: ObservableObject {
         } else {
             sessions.append(session)
         }
+        scheduleSave()
     }
 }

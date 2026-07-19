@@ -22,6 +22,8 @@ AGENT_NAMES = {
     "codex": "Codex",
     "gemini": "Gemini",
     "antigravity": "Antigravity",
+    "cursor": "Cursor",
+    "opencode": "OpenCode",
 }
 GEMINI_GATED = {"run_shell_command", "write_file", "replace"}
 ORIGIN_APPS = {
@@ -127,6 +129,8 @@ class Store:
             s["last_activity"] = time.time()
 
             decision = ("none", None)
+            if ev.get("agent_pid"):
+                s["agent_pid"] = ev["agent_pid"]
             if etype == "session_start":
                 s["status"] = "idle"
             elif etype == "session_end":
@@ -280,6 +284,53 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200 if ok else 404, {"ok": ok})
         else:
             self._json(404, {"error": "not found"})
+
+
+def pid_alive(pid):
+    """Windows-safe process existence check."""
+    try:
+        import ctypes
+        SYNCHRONIZE = 0x00100000
+        h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+        return False
+    except AttributeError:      # non-Windows (dev machine)
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except OSError:
+            return False
+
+
+class LivenessThread(threading.Thread):
+    """Evicts sessions whose agent process died (hook sessions with agent_pid)."""
+
+    def __init__(self, store):
+        super().__init__(daemon=True)
+        self.store = store
+
+    def run(self):
+        while True:
+            time.sleep(10)
+            try:
+                with self.store.lock:
+                    doomed = [
+                        k for k, s in self.store.sessions.items()
+                        if s.get("agent_pid")
+                        and time.time() - s["last_activity"] > 20
+                        and not pid_alive(s["agent_pid"])
+                    ]
+                    for k in doomed:
+                        s = self.store.sessions[k]
+                        self.store._resolve_pending_locked(s, ("none", None))
+                        del self.store.sessions[k]
+                        log(f"liveness: evicted {k}")
+                    if doomed:
+                        self.store._touch()
+            except Exception as e:
+                log(f"liveness error: {e}")
 
 
 def start_server(store):

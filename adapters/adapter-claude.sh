@@ -125,6 +125,20 @@ elif hook == "Stop":
     reply = p.get("last_assistant_message")
     if reply:
         event["assistant_reply"] = reply[:500]
+elif hook == "PreToolUse" and p.get("tool_name") == "AskUserQuestion":
+    # Surface the question on the island with clickable options. The chosen
+    # answer rides back as a deny reason ("The user answered: X") which the
+    # model receives as feedback — the terminal prompt is skipped.
+    hook = "AskUserQuestion"
+    event["event_type"] = "permission_request"
+    questions = tool_input.get("questions") or []
+    if questions and isinstance(questions[0], dict):
+        q = questions[0]
+        event["tool_input_summary"] = (q.get("question") or "")[:300]
+        opts = [(o.get("label") or "")[:80] for o in (q.get("options") or [])
+                if isinstance(o, dict) and o.get("label")]
+        if opts:
+            event["question_options"] = opts[:6]
 elif hook == "PreToolUse" and p.get("tool_name") == "TodoWrite":
     status_map = {"completed": "done", "in_progress": "in_progress", "pending": "open"}
     todos = tool_input.get("todos") or []
@@ -156,14 +170,28 @@ event_json=$(printf '%s' "$norm" | tail -n +2)
 
 # Permission requests may sit until the user notices — give them an hour.
 MAXT=590
-[ "$hook_name" = "PermissionRequest" ] && MAXT=3550
+case "$hook_name" in PermissionRequest|AskUserQuestion) MAXT=3550;; esac
 resp=$(printf '%s' "$event_json" | curl -s --max-time "$MAXT" -X POST \
   -H 'Content-Type: application/json' --data-binary @- "$URL") || {
   log "AI Island unreachable on port $PORT (is the app running?)"
   exit 0
 }
 
-if [ "$hook_name" = "PermissionRequest" ] && [ -n "$resp" ]; then
+if [ "$hook_name" = "AskUserQuestion" ] && [ -n "$resp" ]; then
+  printf '%s' "$resp" | /usr/bin/python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if r.get("decision") == "deny" and r.get("reason"):
+    out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                  "permissionDecision": "deny",
+                                  "permissionDecisionReason": r["reason"]}}
+    print(json.dumps(out))
+# allow/none: silent — the question renders in the terminal as usual.
+' || log "failed to map question response: $resp"
+elif [ "$hook_name" = "PermissionRequest" ] && [ -n "$resp" ]; then
   printf '%s' "$resp" | /usr/bin/python3 -c '
 import json, sys
 try:

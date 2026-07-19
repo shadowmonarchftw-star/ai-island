@@ -242,7 +242,14 @@ struct IslandPanelView: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { AppActivator.activate(session.origin ?? .warp) }
+            .onTapGesture {
+                let origin = session.origin ?? .warp
+                if origin == .warp {
+                    WarpJump.jump(cwd: session.cwd)   // precision pane jump, degrades to activation
+                } else {
+                    AppActivator.activate(origin)
+                }
+            }
             .help("Open in \((session.origin ?? .warp).appName)")
 
             if !session.tasks.isEmpty && (isExpanded || session.tasks.contains { $0.status == "in_progress" }) {
@@ -271,6 +278,12 @@ struct IslandPanelView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.tertiaryText)
                     .help("Rename session")
+                    Button { store.ignore(sessionID: session.id) } label: {
+                        Image(systemName: "bell.slash").font(.system(size: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.tertiaryText)
+                    .help("Ignore this session permanently (undo in Settings)")
                     Button { store.remove(sessionID: session.id) } label: {
                         Image(systemName: "xmark").font(.system(size: 9))
                     }
@@ -406,7 +419,57 @@ struct IslandPanelView: View {
 
     // MARK: Pending permission
 
+    @State private var denyReason = ""
+
+    @ViewBuilder
     private func pendingView(session: Session, pending: PendingRequest) -> some View {
+        if pending.options.isEmpty {
+            approvalView(session: session, pending: pending)
+        } else {
+            questionView(session: session, pending: pending)
+        }
+    }
+
+    /// Agent asked the user a question — render the options as buttons. The
+    /// chosen answer travels back as the hook's decision reason.
+    private func questionView(session: Session, pending: PendingRequest) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.orange)
+                Text(pending.summary.isEmpty ? "The agent has a question" : pending.summary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.titleText)
+                    .lineLimit(3)
+            }
+            ForEach(pending.options, id: \.self) { option in
+                Button {
+                    store.resolve(requestID: pending.id, decision: .deny,
+                                  reason: "The user answered: \(option)")
+                } label: {
+                    Text(option)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4).padding(.horizontal, 8)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+            }
+            Button {
+                store.resolve(requestID: pending.id, decision: .none)
+                let origin = session.origin ?? .warp
+                if origin == .warp { WarpJump.jump(cwd: session.cwd) } else { AppActivator.activate(origin) }
+            } label: {
+                Label("Answer in \((session.origin ?? .warp).appName)", systemImage: "arrow.up.forward.app")
+                    .font(.system(size: 10))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.tertiaryText)
+        }
+    }
+
+    private func approvalView(session: Session, pending: PendingRequest) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill")
@@ -428,6 +491,9 @@ struct IslandPanelView: View {
                 .padding(6)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.35)))
             }
+            TextField("Deny reason (optional) — sent to the agent", text: $denyReason)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 10))
             HStack(spacing: 8) {
                 Button {
                     store.resolve(requestID: pending.id, decision: .allow)
@@ -441,7 +507,10 @@ struct IslandPanelView: View {
                 .keyboardShortcut(.return, modifiers: [])
 
                 Button {
-                    store.resolve(requestID: pending.id, decision: .deny, reason: "Denied from AI Island")
+                    let reason = denyReason.trimmingCharacters(in: .whitespaces)
+                    store.resolve(requestID: pending.id, decision: .deny,
+                                  reason: reason.isEmpty ? "Denied from AI Island" : reason)
+                    denyReason = ""
                 } label: {
                     Label("Deny", systemImage: "xmark")
                         .font(.system(size: 11, weight: .semibold))

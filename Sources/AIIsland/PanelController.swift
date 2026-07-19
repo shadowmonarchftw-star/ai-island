@@ -100,7 +100,18 @@ final class PanelController {
 
     var isVisible: Bool { panel.isVisible }
 
+    /// Menu-bar-only mode: island hidden, status item still tracks state.
+    static var islandHidden: Bool {
+        get { UserDefaults.standard.bool(forKey: "hideIsland") }
+        set { UserDefaults.standard.set(newValue, forKey: "hideIsland") }
+    }
+
+    func applyHiddenPreference() {
+        if Self.islandHidden { hide() } else { show() }
+    }
+
     func show() {
+        guard !Self.islandHidden else { return }
         layout()
         panel.orderFrontRegardless()
     }

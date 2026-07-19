@@ -118,9 +118,80 @@ def main():
             f.write("\n")
         print(f"WROTE {path}")
 
+    install_cursor()
+    install_opencode_plugin()
     if not UNINSTALL:
         ensure_codex_feature_flag()
     print("\nNote: Codex needs hooks trusted — run /hooks inside Codex CLI once.")
+
+
+def install_cursor():
+    """Cursor: flat {"version":1,"hooks":{event:[{"command":...}]}}."""
+    path = os.path.join(HOME, ".cursor", "hooks.json")
+    events = ("beforeSubmitPrompt", "beforeShellExecution", "beforeMCPExecution",
+              "beforeReadFile", "afterFileEdit", "stop")
+    cmd = f'"{PY}" "{DEST_ADAPTER}" cursor'
+    config, existed = {}, os.path.exists(path)
+    if existed:
+        try:
+            with open(path, encoding="utf-8") as f:
+                config = json.load(f)
+        except (json.JSONDecodeError, OSError) as err:
+            print(f"SKIP {path}: cannot parse ({err})", file=sys.stderr)
+            return
+    hooks = config.setdefault("hooks", {})
+    changed = False
+    if UNINSTALL:
+        for ev in list(hooks):
+            kept = [e for e in hooks[ev] if DEST_ADAPTER not in e.get("command", "")]
+            if len(kept) != len(hooks[ev]):
+                changed = True
+                print(f"  - cursor: {ev}")
+            if kept:
+                hooks[ev] = kept
+            else:
+                del hooks[ev]
+    else:
+        config["version"] = 1
+        for ev in events:
+            entries = hooks.setdefault(ev, [])
+            if any(DEST_ADAPTER in e.get("command", "") for e in entries):
+                continue
+            entries.append({"command": cmd})
+            changed = True
+            print(f"  + cursor: {ev}")
+    if not changed:
+        print(f"OK {path}: no changes needed")
+        return
+    if DRY:
+        print(f"DRY-RUN {path}: would write changes above")
+        return
+    if existed:
+        shutil.copy2(path, path + ".bak")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+    print(f"WROTE {path}")
+
+
+def install_opencode_plugin():
+    src = os.path.join(HERE, "..", "adapters", "ai-island-opencode.js")
+    dst = os.path.join(HOME, ".config", "opencode", "plugins", "ai-island.js")
+    if UNINSTALL:
+        if os.path.exists(dst) and not DRY:
+            os.remove(dst)
+            print(f"REMOVED {dst}")
+        return
+    if not os.path.exists(src):
+        print(f"SKIP OpenCode: plugin source missing at {src}", file=sys.stderr)
+        return
+    if DRY:
+        print(f"DRY-RUN would copy plugin to {dst}")
+        return
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(src, dst)
+    print(f"WROTE {dst}")
 
 
 def ensure_codex_feature_flag():

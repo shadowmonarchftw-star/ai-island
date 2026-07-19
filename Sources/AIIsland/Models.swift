@@ -124,6 +124,8 @@ struct AgentEvent: Codable {
     var origin: String?
     /// PID of the agent process (hook adapters send their grandparent).
     var agentPid: Int?
+    /// For question-type requests: selectable option labels.
+    var questionOptions: [String]?
 
     enum CodingKeys: String, CodingKey {
         case agent
@@ -141,6 +143,7 @@ struct AgentEvent: Codable {
         case tasks
         case origin
         case agentPid = "agent_pid"
+        case questionOptions = "question_options"
     }
 }
 
@@ -169,6 +172,8 @@ struct PendingRequest: Identifiable {
     let toolName: String
     let summary: String
     let receivedAt: Date
+    /// Question-type requests carry selectable option labels.
+    var options: [String] = []
     /// Completes the held HTTP response. Thread-safe to call once.
     let respond: (Decision, String?) -> Void
 }

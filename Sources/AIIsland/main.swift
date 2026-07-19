@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notifier: Notifier!
     private var usageMonitor: UsageMonitor!
     private let settingsController = SettingsWindowController()
+    let updateChecker = UpdateChecker()
     private var statusItem: NSStatusItem!
     private var cancellable: AnyCancellable?
 
@@ -68,7 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexWatcher.start()
         antigravityWatcher = AntigravityWatcher(store: store)
         antigravityWatcher.start()
+        store.restore()
         store.startLivenessTimer()
+        updateChecker.start()
+        SettingsView.sharedUpdateChecker = updateChecker
+        SettingsView.sharedStore = store
+        NotificationCenter.default.addObserver(
+            forName: .init("islandHiddenChanged"), object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.panel.applyHiddenPreference()
+        }
         refreshStatusItem()
         panel.show()   // island is persistent — visible from launch
     }
@@ -85,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showMenu() {
         let menu = NSMenu()
         menu.addItem(withTitle: "Toggle Island", action: #selector(menuToggle), keyEquivalent: "")
+        menu.addItem(withTitle: PanelController.islandHidden ? "Show Island (leave hidden mode)" : "Hide Island (menu-bar only)",
+                     action: #selector(menuHide), keyEquivalent: "")
         menu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -95,6 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuToggle() { panel.toggle() }
+    @objc private func menuHide() {
+        PanelController.islandHidden.toggle()
+        panel.applyHiddenPreference()
+    }
     @objc private func menuSettings() { settingsController.show() }
 
     private func refreshStatusItem() {

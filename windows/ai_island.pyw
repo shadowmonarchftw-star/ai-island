@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 
 from ai_island_core import (
-    AGENT_NAMES, AntigravityWatcher, CodexWatcher, Store,
+    AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread, Store,
     fetch_usage, log, start_server,
 )
 
@@ -57,6 +57,7 @@ class App:
         start_server(self.store)
         CodexWatcher(self.store).start()
         AntigravityWatcher(self.store).start()
+        LivenessThread(self.store).start()
         threading.Thread(target=self.usage_loop, daemon=True).start()
         self.tick()
 
@@ -175,9 +176,12 @@ class App:
         tasks = s.get("tasks") or []
         if tasks:
             done = sum(1 for t in tasks if t["status"] == "done")
-            prog = sum(1 for t in tasks if t["status"] == "in_progress")
-            tk.Label(card, text=f"Tasks: {done} done, {prog} in progress, "
-                                f"{len(tasks) - done - prog} open",
+            prog = [t for t in tasks if t["status"] == "in_progress"]
+            if prog and s["status"] == "working":
+                tk.Label(card, text=f"Step {done + 1}/{len(tasks)} · {prog[0]['subject']}"[:90],
+                         bg=CARD, fg=GREEN, font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
+            tk.Label(card, text=f"Tasks: {done} done, {len(prog)} in progress, "
+                                f"{len(tasks) - done - len(prog)} open",
                      bg=CARD, fg=FG3, font=("Segoe UI", 8), anchor="w").pack(fill="x")
 
         p = s.get("pending")

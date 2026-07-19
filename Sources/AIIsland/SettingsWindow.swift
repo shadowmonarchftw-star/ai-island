@@ -2,17 +2,51 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
+    // Injected by AppDelegate at launch (SwiftUI window created lazily).
+    static var sharedUpdateChecker: UpdateChecker?
+    static var sharedStore: EventStore?
+
     @AppStorage("muted") private var muted = false
     @AppStorage("centerLabel") private var centerLabel = true
+    @AppStorage("hideIsland") private var hideIsland = false
     @State private var health: [HealthItem] = []
     @State private var installerOutput = ""
     @State private var installerRunning = false
+    @State private var ignored: [String] = []
+    @ObservedObject private var updates = SettingsView.sharedUpdateChecker ?? UpdateChecker()
 
     var body: some View {
         Form {
+            if let available = updates.available {
+                Section {
+                    HStack {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(.blue)
+                        Text("Update available: v\(available.version) (running v\(updates.currentVersion))")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Button("Download") { NSWorkspace.shared.open(available.url) }
+                    }
+                }
+            }
             Section("Island") {
                 Toggle("Play sound when a session needs input", isOn: $muted.inverted)
                 Toggle("Show activity label in the bar center (non-notch area)", isOn: $centerLabel)
+                Toggle("Hide island (menu-bar icon only)", isOn: $hideIsland)
+            }
+
+            if !ignored.isEmpty {
+                Section("Ignored sessions") {
+                    ForEach(ignored, id: \.self) { id in
+                        HStack {
+                            Text(id).font(.system(size: 10, design: .monospaced)).lineLimit(1)
+                            Spacer()
+                            Button("Unignore") {
+                                SettingsView.sharedStore?.unignore(sessionID: id)
+                                ignored.removeAll { $0 == id }
+                            }
+                        }
+                    }
+                }
             }
 
             Section("Hook health") {
@@ -55,8 +89,15 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 480)
-        .onAppear { health = HookHealth.check() }
+        .frame(width: 460, height: 520)
+        .onAppear {
+            health = HookHealth.check()
+            ignored = Array(SettingsView.sharedStore?.ignoredSessionIDs ?? []).sorted()
+            updates.check()
+        }
+        .onChange(of: hideIsland) { _ in
+            NotificationCenter.default.post(name: .init("islandHiddenChanged"), object: nil)
+        }
     }
 
     private func runInstaller() {
