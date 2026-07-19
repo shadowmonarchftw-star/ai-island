@@ -129,8 +129,11 @@ final class PanelController {
 
         // Widths are fixed per mode — never derived from fittingSize, which
         // still includes mid-transition content and would mis-center the bar.
-        let collapsedWidth = m.notchWidth + 2 * NotchRootView.wingWidth
-        let expandedWidth = max(collapsedWidth, 480)
+        // On screens with an exposed notch the collapsed island is EXACTLY the
+        // cutout's size (invisible merge); a slim chin below it appears only
+        // while sessions are active.
+        let collapsedWidth = m.hasNotch ? m.notchWidth : m.notchWidth + 2 * NotchRootView.wingWidth
+        let expandedWidth = max(m.notchWidth + 2 * NotchRootView.wingWidth, 480)
         let width = isExpanded ? expandedWidth : collapsedWidth
 
         let height: CGFloat
@@ -138,7 +141,8 @@ final class PanelController {
             hosting.layoutSubtreeIfNeeded()
             height = min(hosting.fittingSize.height, screen.frame.height * 0.75)
         } else {
-            height = m.barHeight
+            let chin: CGFloat = (m.hasNotch && store.activeCount > 0) ? NotchRootView.chinHeight : 0
+            height = m.barHeight + chin
         }
 
         // Always flush with the physical top — the bar overlays the menu-bar
@@ -230,8 +234,67 @@ struct NotchRootView: View {
     }
 
     @AppStorage("centerLabel") private var showCenterLabel = true
+    static let chinHeight: CGFloat = 18
 
+    @ViewBuilder
     private func notchBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
+        if m.hasNotch {
+            exactNotchBar(m)
+        } else {
+            wingedBar(m)
+        }
+    }
+
+    /// Exposed-notch mode: the island is the cutout itself — pure black,
+    /// exact width/height. Sessions add a slim chin strip below the cutout.
+    private func exactNotchBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
+        VStack(spacing: 0) {
+            Color.black.frame(width: m.notchWidth, height: m.barHeight)
+            if store.activeCount > 0 {
+                HStack(spacing: 5) {
+                    ForEach(store.sessions.prefix(3)) { session in
+                        PixelSpriteView(seed: session.id, status: session.status)
+                            .frame(width: 13, height: 9)
+                    }
+                    Spacer(minLength: 4)
+                    if store.waitingCount > 0 {
+                        BreathingView {
+                            HStack(spacing: 2) {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.system(size: 8, weight: .bold))
+                                Text("\(store.waitingCount)")
+                                    .font(.system(size: 9, weight: .heavy))
+                            }
+                            .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
+                        }
+                    } else {
+                        HStack(spacing: 2) {
+                            Circle()
+                                .fill(Color(red: 0.45, green: 0.90, blue: 0.45))
+                                .frame(width: 5, height: 5)
+                            Text("\(store.activeCount)")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(Color(white: 0.75))
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(width: m.notchWidth, height: Self.chinHeight)
+            }
+        }
+        .background(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 0, bottomLeadingRadius: 12,
+                bottomTrailingRadius: 12, topTrailingRadius: 0,
+                style: .continuous
+            )
+            .fill(.black)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { state.pinned.toggle(); state.expanded = true }
+    }
+
+    private func wingedBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
         HStack(spacing: 0) {
             leftWing
                 .frame(width: Self.wingWidth, height: m.barHeight)
