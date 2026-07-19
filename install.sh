@@ -25,7 +25,14 @@ if ! xcode-select -p >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ -d "$SRC/.git" ]; then
+# If this script runs from inside a checkout (private-repo flow: clone
+# manually with your own git auth, then run install.sh), use that checkout.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-/dev/null}")" 2>/dev/null && pwd || true)"
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/Package.swift" ]; then
+  SRC="$SCRIPT_DIR"
+  echo "==> Using checkout at $SRC"
+  git -C "$SRC" pull --ff-only --quiet 2>/dev/null || true
+elif [ -d "$SRC/.git" ]; then
   echo "==> Updating $SRC"
   git -C "$SRC" pull --ff-only --quiet
 else
