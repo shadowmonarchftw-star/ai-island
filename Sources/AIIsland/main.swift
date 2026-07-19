@@ -16,6 +16,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Single-instance guard: if another AI Island already answers on the
+        // port, this copy quits instead of running deaf.
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(HTTPServer.port)/health")!)
+        req.timeoutInterval = 1
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            if let data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               obj["app"] as? String == "AIIsland" {
+                DispatchQueue.main.async {
+                    Log.info("another instance is running — quitting this copy")
+                    NSApp.terminate(nil)
+                }
+            }
+        }.resume()
+
         notifier = Notifier()
         usageMonitor = UsageMonitor()
         usageMonitor.start()

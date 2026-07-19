@@ -16,6 +16,13 @@ final class HTTPServer {
     }
 
     func start() throws {
+        try bind()
+    }
+
+    /// Binding failures surface asynchronously (e.g. "Address already in use"
+    /// while an old instance is still dying) — retry until the port is ours,
+    /// so the app can never run deaf with a healthy-looking UI.
+    private func bind() throws {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: .ipv4(.loopback),
@@ -26,14 +33,22 @@ final class HTTPServer {
         listener.newConnectionHandler = { [weak self] conn in
             self?.accept(conn)
         }
-        listener.stateUpdateHandler = { state in
-            if case .failed(let err) = state {
-                Log.error("listener failed: \(err)")
+        listener.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                Log.info("listening on 127.0.0.1:\(Self.port)")
+            case .failed(let err):
+                Log.error("listener failed: \(err) — retrying in 3s")
+                self?.listener?.cancel()
+                self?.queue.asyncAfter(deadline: .now() + 3) {
+                    try? self?.bind()
+                }
+            default:
+                break
             }
         }
         listener.start(queue: queue)
         self.listener = listener
-        Log.info("listening on 127.0.0.1:\(Self.port)")
     }
 
     // MARK: - Connection handling
