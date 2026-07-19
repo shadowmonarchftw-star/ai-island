@@ -79,22 +79,23 @@ final class PanelController {
         return NSScreen.main ?? screens.first
     }
 
-    /// (barHeight, notchWidth, hasNotch) for the target screen. The bar always
-    /// lives in the menu-bar strip at the physical top; on screens/display
-    /// modes without a reported notch safe-area it matches the menu bar height
-    /// and fakes a notch-sized center.
+    /// Unified island silhouette: 220×38pt on every device (the size of a
+    /// typical MacBook notch). Exposed-notch screens clamp width/height up to
+    /// the physical cutout so the island always fully merges with it;
+    /// notchless/scaled displays draw the same shape below the top edge.
+    static let standardIslandWidth: CGFloat = 220
+    static let standardIslandHeight: CGFloat = 38
+
     static func notchMetrics(_ screen: NSScreen) -> (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool) {
         let inset = screen.safeAreaInsets.top
         if inset > 0 {
-            var notchWidth: CGFloat = 180
+            var notchWidth: CGFloat = standardIslandWidth
             if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
                 notchWidth = screen.frame.width - left.width - right.width
             }
-            return (inset, notchWidth, true)
+            return (inset, max(notchWidth, standardIslandWidth), true)
         }
-        let menuBarHeight = max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
-        // Wider fake-notch center so the activity label has room.
-        return (menuBarHeight, 210, false)
+        return (standardIslandHeight, standardIslandWidth, false)
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -132,8 +133,8 @@ final class PanelController {
         // On screens with an exposed notch the collapsed island is EXACTLY the
         // cutout's size (invisible merge); a slim chin below it appears only
         // while sessions are active.
-        let collapsedWidth = m.hasNotch ? m.notchWidth : m.notchWidth + 2 * NotchRootView.wingWidth
-        let expandedWidth = max(m.notchWidth + 2 * NotchRootView.wingWidth, 480)
+        let collapsedWidth = m.notchWidth
+        let expandedWidth = max(m.notchWidth, 480)
         let width = isExpanded ? expandedWidth : collapsedWidth
 
         let height: CGFloat
@@ -294,28 +295,51 @@ struct NotchRootView: View {
         .onTapGesture { state.pinned.toggle(); state.expanded = true }
     }
 
+    /// Notchless/scaled displays: the same 220×38 island silhouette, but the
+    /// interior is visible screen — content lives inside it.
     private func wingedBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
-        HStack(spacing: 0) {
-            leftWing
-                .frame(width: Self.wingWidth, height: m.barHeight)
-            // Behind a physical notch this is dead space (camera housing);
-            // without one it doubles as the live-activity label slot.
-            Group {
-                if !m.hasNotch && showCenterLabel, let label = centerLabel {
-                    Text(label)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(centerLabelColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.horizontal, 6)
-                } else {
-                    Color.clear
+        HStack(spacing: 6) {
+            ForEach(store.sessions.prefix(3)) { session in
+                PixelSpriteView(seed: session.id, status: session.status)
+                    .frame(width: 15, height: 11)
+            }
+            if store.sessions.isEmpty {
+                Text("✳")
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundStyle(Color(white: 0.35))
+            }
+            Spacer(minLength: 4)
+            if showCenterLabel, let label = centerLabel {
+                Text(label)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(centerLabelColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+            }
+            if store.waitingCount > 0 {
+                BreathingView {
+                    HStack(spacing: 2) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("\(store.waitingCount)")
+                            .font(.system(size: 9, weight: .heavy))
+                    }
+                    .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
+                }
+            } else if store.activeCount > 0 {
+                HStack(spacing: 2) {
+                    Circle()
+                        .fill(Color(red: 0.45, green: 0.90, blue: 0.45))
+                        .frame(width: 5, height: 5)
+                    Text("\(store.activeCount)")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(Color(white: 0.75))
                 }
             }
-            .frame(width: m.notchWidth, height: m.barHeight)
-            rightWing
-                .frame(width: Self.wingWidth, height: m.barHeight)
         }
+        .padding(.horizontal, 12)
+        .frame(width: m.notchWidth, height: m.barHeight)
         .background(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
@@ -353,48 +377,6 @@ struct NotchRootView: View {
             : Color(white: 0.62)
     }
 
-    private var leftWing: some View {
-        HStack(spacing: 4) {
-            Spacer(minLength: 2)
-            ForEach(store.sessions.prefix(3)) { session in
-                PixelSpriteView(seed: session.id, status: session.status)
-                    .frame(width: 14, height: 10)
-            }
-            if store.sessions.isEmpty {
-                Text("✳")
-                    .font(.system(size: 9, weight: .black))
-                    .foregroundStyle(Color(white: 0.35))
-            }
-        }
-        .padding(.trailing, 4)
-    }
-
-    private var rightWing: some View {
-        HStack(spacing: 4) {
-            if store.waitingCount > 0 {
-                BreathingView {
-                    HStack(spacing: 2) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 8, weight: .bold))
-                        Text("\(store.waitingCount)")
-                            .font(.system(size: 9, weight: .heavy))
-                    }
-                    .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.25))
-                }
-            } else if store.activeCount > 0 {
-                HStack(spacing: 2) {
-                    Circle()
-                        .fill(Color(red: 0.45, green: 0.90, blue: 0.45))
-                        .frame(width: 5, height: 5)
-                    Text("\(store.activeCount)")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(Color(white: 0.75))
-                }
-            }
-            Spacer(minLength: 2)
-        }
-        .padding(.leading, 4)
-    }
 }
 
 /// Breathing 0.35↔1.0 opacity pulse for needs-attention chrome.
