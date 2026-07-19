@@ -93,7 +93,8 @@ final class PanelController {
             return (inset, notchWidth, true)
         }
         let menuBarHeight = max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
-        return (menuBarHeight, 120, false)
+        // Wider fake-notch center so the activity label has room.
+        return (menuBarHeight, 210, false)
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -228,12 +229,27 @@ struct NotchRootView: View {
         return 1.0
     }
 
+    @AppStorage("centerLabel") private var showCenterLabel = true
+
     private func notchBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
         HStack(spacing: 0) {
             leftWing
                 .frame(width: Self.wingWidth, height: m.barHeight)
-            // Dead zone behind the physical notch (camera housing).
-            Color.clear.frame(width: m.notchWidth, height: m.barHeight)
+            // Behind a physical notch this is dead space (camera housing);
+            // without one it doubles as the live-activity label slot.
+            Group {
+                if !m.hasNotch && showCenterLabel, let label = centerLabel {
+                    Text(label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(centerLabelColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.horizontal, 6)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: m.notchWidth, height: m.barHeight)
             rightWing
                 .frame(width: Self.wingWidth, height: m.barHeight)
         }
@@ -249,6 +265,29 @@ struct NotchRootView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { state.pinned.toggle(); state.expanded = true }
+    }
+
+    /// One-line summary of what the island most wants you to know.
+    private var centerLabel: String? {
+        if let waiting = store.sessions.first(where: { $0.status == .waiting }) {
+            return "⚠ \(waiting.label) needs input"
+        }
+        if let working = store.sessions.first(where: { $0.status == .working }) {
+            if let step = working.currentStep {
+                return "\(working.label) · \(step.index)/\(step.total) \(step.subject)"
+            }
+            if let activity = working.currentActivity {
+                return "\(working.label) · \(activity)"
+            }
+            return "\(working.label) · working"
+        }
+        return nil
+    }
+
+    private var centerLabelColor: Color {
+        store.waitingCount > 0
+            ? Color(red: 1.0, green: 0.62, blue: 0.25)
+            : Color(white: 0.62)
     }
 
     private var leftWing: some View {

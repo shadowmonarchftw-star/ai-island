@@ -37,6 +37,7 @@ final class EventStore: ObservableObject {
         )
         if let cwd = event.cwd, !cwd.isEmpty { session.cwd = cwd }
         if let pid = event.terminalPid { session.terminalPid = pid }
+        if let pid = event.agentPid { session.agentPid = pid }
         if let title = event.sessionTitle, !title.isEmpty { session.title = title }
         if let originStr = event.origin, let origin = SessionOrigin(rawValue: originStr) {
             session.origin = origin
@@ -167,6 +168,41 @@ final class EventStore: ObservableObject {
 
     /// First session currently waiting — target of global allow/deny shortcuts.
     var firstWaiting: Session? { sessions.first { $0.pending != nil } }
+
+    // MARK: - Liveness
+
+    /// Evicts sessions whose backing process/app is gone. Hook sessions carry
+    /// the agent's PID (kill-0 probe); watcher sessions follow their host
+    /// app's NSRunningApplication presence.
+    func startLivenessTimer() {
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.evictDeadSessions()
+        }
+    }
+
+    private func evictDeadSessions() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        var removed = false
+        for session in sessions {
+            // Grace period so brand-new sessions aren't judged mid-handshake.
+            guard Date().timeIntervalSince(session.lastActivity) > 20 else { continue }
+            var dead = false
+            if let pid = session.agentPid {
+                dead = kill(pid_t(pid), 0) != 0 && errno == ESRCH
+            } else if let origin = session.origin,
+                      [.codexDesktop, .antigravity, .antigravityIDE, .claudeDesktop].contains(origin),
+                      let bundleID = origin.bundleID {
+                dead = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+            }
+            if dead {
+                Log.info("liveness: evicting \(session.id) (process gone)")
+                session.pending?.respond(.none, nil)
+                sessions.removeAll { $0.id == session.id }
+                removed = true
+            }
+        }
+        if removed { onChange?() }
+    }
 
     // MARK: - Debug/JSON dump for GET /sessions
 

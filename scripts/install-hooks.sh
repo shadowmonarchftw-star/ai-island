@@ -60,6 +60,7 @@ def entry(cmd, timeout, matcher=None, name=None):
 claude_cmd = os.path.join(adapter_dir, "adapter-claude.sh")
 codex_cmd = os.path.join(adapter_dir, "adapter-codex.sh")
 gemini_cmd = os.path.join(adapter_dir, "adapter-gemini.sh")
+cursor_cmd = os.path.join(adapter_dir, "adapter-cursor.sh")
 
 # (path, command, {event: entry}) per agent. Timeouts: Claude/Codex use
 # seconds, Gemini uses milliseconds.
@@ -160,6 +161,74 @@ for path, cmd, events in targets:
 
 if not changed_any:
     print("Nothing to do.")
+
+# Cursor hooks: flat {"version": 1, "hooks": {event: [{"command": ...}]}} —
+# a different shape from the Claude-style configs above.
+cursor_path = os.path.join(home, ".cursor", "hooks.json")
+cursor_events = ("beforeSubmitPrompt", "beforeShellExecution", "beforeMCPExecution",
+                 "beforeReadFile", "afterFileEdit", "stop")
+cursor_quoted = shlex.quote(cursor_cmd)
+config, existed = {}, os.path.exists(cursor_path)
+if existed:
+    try:
+        with open(cursor_path) as f:
+            config = json.load(f)
+    except (json.JSONDecodeError, OSError) as err:
+        print(f"SKIP {cursor_path}: cannot parse existing JSON ({err})", file=sys.stderr)
+        config = None
+if config is not None:
+    hooks = config.setdefault("hooks", {})
+    changed = False
+    if mode == "install":
+        config["version"] = 1
+        for ev in cursor_events:
+            entries = hooks.setdefault(ev, [])
+            if any(cursor_cmd in e.get("command", "") for e in entries):
+                continue
+            entries.append({"command": cursor_quoted})
+            changed = True
+            print(f"  + .cursor: {ev}")
+    else:
+        for ev in list(hooks.keys()):
+            kept = [e for e in hooks[ev] if cursor_cmd not in e.get("command", "")]
+            if len(kept) != len(hooks[ev]):
+                changed = True
+                print(f"  - .cursor: {ev}")
+            if kept:
+                hooks[ev] = kept
+            else:
+                del hooks[ev]
+    if changed and not dry:
+        if existed:
+            shutil.copy2(cursor_path, cursor_path + ".bak")
+        os.makedirs(os.path.dirname(cursor_path), exist_ok=True)
+        with open(cursor_path, "w") as f:
+            json.dump(config, f, indent=2)
+            f.write("\n")
+        print(f"WROTE {cursor_path}")
+    elif changed:
+        print(f"DRY-RUN {cursor_path}: would write changes above")
+    else:
+        print(f"OK {cursor_path}: no changes needed")
+
+# OpenCode: managed plugin file (event bridge, no hooks config).
+oc_plugin_src = os.path.join(adapter_dir, "ai-island-opencode.js")
+oc_plugin_dst = os.path.join(home, ".config", "opencode", "plugins", "ai-island.js")
+if mode == "install":
+    if not os.path.exists(oc_plugin_src):
+        print(f"SKIP OpenCode: plugin source missing at {oc_plugin_src}", file=sys.stderr)
+    elif dry:
+        print(f"DRY-RUN would copy plugin to {oc_plugin_dst}")
+    else:
+        os.makedirs(os.path.dirname(oc_plugin_dst), exist_ok=True)
+        shutil.copy2(oc_plugin_src, oc_plugin_dst)
+        print(f"WROTE {oc_plugin_dst}")
+elif os.path.exists(oc_plugin_dst):
+    if dry:
+        print(f"DRY-RUN would remove {oc_plugin_dst}")
+    else:
+        os.remove(oc_plugin_dst)
+        print(f"REMOVED {oc_plugin_dst}")
 
 # Codex CLI ignores hooks.json entirely unless the feature flag is on:
 # [features] hooks = true in ~/.codex/config.toml (older builds: codex_hooks).

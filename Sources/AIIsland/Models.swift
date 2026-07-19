@@ -5,6 +5,8 @@ enum AgentKind: String, Codable, CaseIterable {
     case codex = "codex"
     case gemini = "gemini"
     case antigravity = "antigravity"
+    case cursor = "cursor"
+    case openCode = "opencode"
 
     var displayName: String {
         switch self {
@@ -12,6 +14,8 @@ enum AgentKind: String, Codable, CaseIterable {
         case .codex: return "Codex"
         case .gemini: return "Gemini"
         case .antigravity: return "Antigravity"
+        case .cursor: return "Cursor"
+        case .openCode: return "OpenCode"
         }
     }
 
@@ -21,6 +25,8 @@ enum AgentKind: String, Codable, CaseIterable {
         case .codex: return "⌘"
         case .gemini: return "✦"
         case .antigravity: return "◒"
+        case .cursor: return "▮"
+        case .openCode: return "○"
         }
     }
 }
@@ -116,6 +122,8 @@ struct AgentEvent: Codable {
     var assistantReply: String?
     var tasks: [TaskItem]?
     var origin: String?
+    /// PID of the agent process (hook adapters send their grandparent).
+    var agentPid: Int?
 
     enum CodingKeys: String, CodingKey {
         case agent
@@ -132,6 +140,7 @@ struct AgentEvent: Codable {
         case assistantReply = "assistant_reply"
         case tasks
         case origin
+        case agentPid = "agent_pid"
     }
 }
 
@@ -183,6 +192,15 @@ struct Session: Identifiable {
     var history: [HistoryItem] = []
     /// Human-readable "what the AI is doing right now" line.
     var currentActivity: String?
+    var agentPid: Int?
+
+    /// Multi-step progress: (stepNumber, totalSteps, subject) of the task
+    /// currently in progress, if the agent published a plan.
+    var currentStep: (index: Int, total: Int, subject: String)? {
+        guard let cur = tasks.first(where: { $0.status == "in_progress" }) else { return nil }
+        let done = tasks.filter { $0.status == "done" }.count
+        return (done + 1, tasks.count, cur.subject)
+    }
 
     var label: String {
         if let customLabel, !customLabel.isEmpty { return customLabel }

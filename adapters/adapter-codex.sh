@@ -74,21 +74,28 @@ def summary():
     s = json.dumps(tool_input)
     return s[:300] if s != "{}" else ""
 
-def warp_pid():
-    pid = os.getppid()
+def proc_chain():
+    chain, pid = [], os.getppid()
     for _ in range(15):
         if pid <= 1:
-            return None
+            break
         try:
             out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)],
                                  capture_output=True, text=True, timeout=2).stdout.strip()
             ppid, _, comm = out.partition(" ")
-            if "Warp" in comm:
-                return pid
+            chain.append((pid, comm.strip()))
             pid = int(ppid)
         except Exception:
-            return None
-    return None
+            break
+    return chain
+
+chain = proc_chain()
+def warp_pid():
+    return next((pid for pid, comm in chain if "Warp" in comm), None)
+
+def agent_pid():
+    return next((pid for pid, comm in chain
+                 if "codex" in os.path.basename(comm).lower()), None)
 
 event = {
     "agent": "codex",
@@ -102,6 +109,9 @@ event = {
 pid = warp_pid()
 if pid:
     event["terminal_pid"] = pid
+apid = agent_pid()
+if apid:
+    event["agent_pid"] = apid
 origin = os.environ.get("AI_ISLAND_ORIGIN", "")
 if origin:
     event["origin"] = origin

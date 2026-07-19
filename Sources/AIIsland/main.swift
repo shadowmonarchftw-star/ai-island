@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: PanelController!
     private var notifier: Notifier!
     private var usageMonitor: UsageMonitor!
+    private let settingsController = SettingsWindowController()
     private var statusItem: NSStatusItem!
     private var cancellable: AnyCancellable?
 
@@ -28,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.imagePosition = .imageLeft
             button.target = self
             button.action = #selector(toggle)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
         NotchRootView.hoverSink = { [weak self] inside in
@@ -66,13 +68,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexWatcher.start()
         antigravityWatcher = AntigravityWatcher(store: store)
         antigravityWatcher.start()
+        store.startLivenessTimer()
         refreshStatusItem()
         panel.show()   // island is persistent — visible from launch
     }
 
     @objc private func toggle() {
+        // Right-click opens the utility menu; left-click toggles the island.
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            showMenu()
+            return
+        }
         panel.toggle()
     }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Toggle Island", action: #selector(menuToggle), keyEquivalent: "")
+        menu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for item in menu.items { item.target = item.action == #selector(NSApplication.terminate(_:)) ? NSApp : self }
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil   // restore left-click action behavior
+    }
+
+    @objc private func menuToggle() { panel.toggle() }
+    @objc private func menuSettings() { settingsController.show() }
 
     private func refreshStatusItem() {
         guard let button = statusItem?.button else { return }

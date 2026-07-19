@@ -17,6 +17,8 @@ private enum Palette {
         case .codex: return Color(red: 0.30, green: 0.45, blue: 0.85)
         case .gemini: return Color(red: 0.45, green: 0.35, blue: 0.85)
         case .antigravity: return Color(red: 0.15, green: 0.60, blue: 0.55)
+        case .cursor: return Color(red: 0.35, green: 0.38, blue: 0.42)
+        case .openCode: return Color(red: 0.55, green: 0.45, blue: 0.20)
         }
     }
 }
@@ -109,10 +111,16 @@ struct IslandPanelView: View {
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Capsule().fill(Palette.badge(for: agent)))
                         ForEach(windows, id: \.label) { w in
-                            HStack(spacing: 2) {
+                            HStack(spacing: 3) {
                                 Text(w.label)
                                     .font(.system(size: 9))
                                     .foregroundStyle(Palette.tertiaryText)
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(.white.opacity(0.10))
+                                    Capsule().fill(usageColor(w.percent))
+                                        .frame(width: max(2, 36 * min(w.percent, 100) / 100))
+                                }
+                                .frame(width: 36, height: 5)
                                 Text("\(Int(w.percent.rounded()))%")
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundStyle(usageColor(w.percent))
@@ -179,8 +187,24 @@ struct IslandPanelView: View {
                             .foregroundStyle(Palette.tertiaryText)
                             .lineLimit(isExpanded ? 3 : 1)
                     }
-                    if session.status == .working || session.status == .waiting,
-                       let activity = session.currentActivity {
+                    // Multi-step plan progress wins over the raw tool line.
+                    if session.status == .working, let step = session.currentStep {
+                        HStack(spacing: 5) {
+                            WorkingPulse()
+                            Text("Step \(step.index)/\(step.total) · \(step.subject)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Palette.green.opacity(0.9))
+                                .lineLimit(1)
+                        }
+                        if let activity = session.currentActivity, activity != "Thinking…" {
+                            Text(activity)
+                                .font(.system(size: 10))
+                                .foregroundStyle(Palette.tertiaryText)
+                                .lineLimit(1)
+                                .padding(.leading, 10)
+                        }
+                    } else if session.status == .working || session.status == .waiting,
+                              let activity = session.currentActivity {
                         HStack(spacing: 5) {
                             if session.status == .working {
                                 WorkingPulse()

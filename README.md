@@ -1,6 +1,6 @@
 # AI Island
 
-macOS menu-bar monitor for AI coding agent sessions running in **Warp** — exactly three agents: **Claude Code**, **OpenAI Codex CLI**, and **Gemini CLI**. One glance shows every session's status; permission requests get Allow/Deny buttons in a floating panel so you never have to switch back to the terminal to unblock an agent.
+macOS notch/menu-bar monitor for AI coding agent sessions — **Claude Code**, **Codex** (CLI + Desktop), **Gemini CLI**, **Antigravity**, **Cursor**, and **OpenCode**. One glance shows every session's status; permission requests get Allow/Deny buttons in the island so you never have to switch back to the terminal to unblock an agent.
 
 A deliberately scoped clone of "Vibe Island" — 3 agents, 1 terminal, no more.
 
@@ -50,6 +50,8 @@ Adapters detect their hosting terminal/IDE from the environment (`TERM_PROGRAM` 
 | Claude Code | `~/.claude/settings.json` | SessionStart, SessionEnd, PreToolUse, PermissionRequest, Notification, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
 | Codex CLI | `~/.codex/hooks.json` | SessionStart, PreToolUse, PermissionRequest, PostToolUse, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
 | Gemini CLI | `~/.gemini/settings.json` | SessionStart, SessionEnd, BeforeTool (`.*`), AfterTool (`.*`), Notification, BeforeAgent, AfterAgent | `BeforeTool` → `{"decision": "allow"\|"deny"}` |
+| Cursor | `~/.cursor/hooks.json` (`version: 1`, flat entries) | beforeSubmitPrompt, beforeShellExecution, beforeMCPExecution, beforeReadFile, afterFileEdit, stop | shell/MCP → `{"continue": true, "permission": "allow"\|"deny"}` |
+| OpenCode | `~/.config/opencode/plugins/ai-island.js` (managed plugin, not hooks) | session/message/tool/permission event bus | `permission.asked` → reply via OpenCode's local `/permission/<id>/reply` |
 
 Rich card data per session: title (`SessionStart.session_title`, Claude only), "You:" line (`UserPromptSubmit` / `BeforeAgent`), reply preview (`Stop.last_assistant_message` / `AfterAgent.prompt_response`), tasks card (Claude `TodoWrite` / Codex `update_plan` tool inputs).
 
