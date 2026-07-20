@@ -46,7 +46,7 @@ launch() {
   sleep 0.5
   env ISLAND_PORT=$PORT ISLAND_HEADLESS=1 ISLAND_STATE_DIR="$TMP/state" \
       ISLAND_CODEX_DIR="$TMP/codex" ISLAND_ANTIGRAVITY_DIR="$TMP/ag" \
-      ISLAND_LIVENESS_FAST=1 \
+      ISLAND_LIVENESS_FAST=1 ISLAND_CODEX_STALL_SECS=3 \
       "$REPO/.build/debug/AIIsland" > "$TMP/app.log" 2>&1 &
   APP_PID=$!
   for _ in $(seq 1 40); do
@@ -135,6 +135,20 @@ cat > "$TMP/codex/2026/01/01/rollout-2026-01-01T00-00-00-aaaaaaaa-bbbb-cccc-dddd
 EOF
 sleep 4
 assert_json "T13 codex watcher" "d.get('user_prompt')=='fix the tests' and d.get('origin')=='codex-desktop' and d.get('status')=='done'" \
+  "$(sess aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
+
+# Codex approval stall: tool call with no output → waiting nudge; output clears it.
+cat >> "$TMP/codex/2026/01/01/rollout-2026-01-01T00-00-00-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl" <<'EOF'
+{"timestamp":"2026-01-01T00:01:00Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"cmd\":\"rm -rf x\"}"}}
+EOF
+sleep 8
+assert_json "T13b codex stall nudge" "d.get('status')=='waiting' and 'approval in Codex' in (d.get('activity') or '')" \
+  "$(sess aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
+cat >> "$TMP/codex/2026/01/01/rollout-2026-01-01T00-00-00-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl" <<'EOF'
+{"timestamp":"2026-01-01T00:01:20Z","type":"response_item","payload":{"type":"function_call_output"}}
+EOF
+sleep 4
+assert_json "T13c stall clears on output" "d.get('status')=='working'" \
   "$(sess aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
 
 AG="$TMP/ag/convo-smoke-1"

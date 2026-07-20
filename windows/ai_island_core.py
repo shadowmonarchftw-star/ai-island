@@ -511,12 +511,20 @@ class TailWatcher(threading.Thread):
 
 
 class CodexWatcher(TailWatcher):
+    # Codex writes no approval events to rollouts; a tool call with no
+    # output for this long usually means its approval dialog is up.
+    STALL_SECS = int(os.environ.get("ISLAND_CODEX_STALL_SECS", "45"))
+
     def __init__(self, store, root=None):
         super().__init__(store)
         self.root = root or os.environ.get("ISLAND_CODEX_DIR") \
             or os.path.join(HOME, ".codex", "sessions")
+        self.pending_call_at = {}
+        self.stall_flagged = set()
 
     def scan(self):
+        if self.seeded:
+            self._check_stalls()
         cutoff = time.time() - 48 * 3600
         for dirpath, _, files in os.walk(self.root):
             for name in files:
@@ -578,11 +586,40 @@ class CodexWatcher(TailWatcher):
                 base["tool_name"] = p.get("name") or "shell"
                 if isinstance(p.get("arguments"), str):
                     base["tool_input_summary"] = p["arguments"][:300]
+            elif sub == "function_call_output":
+                base["event_type"] = "tool_end"
             else:
                 return
         else:
             return
+        self._track_stall(base)
         self.emit(base)
+
+    def _track_stall(self, ev):
+        sid = ev["session_id"]
+        et = ev["event_type"]
+        if et == "tool_start":
+            self.pending_call_at[sid] = time.time()
+            self._clear_stall(sid)
+        elif et == "tool_end" or ev.get("status") == "done" or ev.get("user_prompt"):
+            self.pending_call_at.pop(sid, None)
+            self._clear_stall(sid)
+
+    def _clear_stall(self, sid):
+        if sid in self.stall_flagged:
+            self.stall_flagged.discard(sid)
+            self.emit({"agent": "codex", "session_id": sid,
+                       "event_type": "notification", "status": "working"})
+
+    def _check_stalls(self):
+        now = time.time()
+        for sid, at in list(self.pending_call_at.items()):
+            if sid in self.stall_flagged or now - at < self.STALL_SECS:
+                continue
+            self.stall_flagged.add(sid)
+            self.emit({"agent": "codex", "session_id": sid,
+                       "event_type": "notification", "status": "waiting",
+                       "tool_input_summary": "May need your approval in Codex (command pending)"})
 
 
 class AntigravityWatcher(TailWatcher):

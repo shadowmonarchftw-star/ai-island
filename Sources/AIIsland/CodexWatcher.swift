@@ -15,6 +15,12 @@ final class CodexWatcher {
     private var offsets: [String: UInt64] = [:]
     /// Files that existed before launch and were fully skipped once.
     private var seeded = false
+    /// Codex writes no approval events to rollouts; a tool call with no
+    /// output for this long usually means its approval dialog is up.
+    static let stallSecs = TimeInterval(
+        ProcessInfo.processInfo.environment["ISLAND_CODEX_STALL_SECS"].flatMap(Double.init) ?? 45)
+    private var pendingCallAt: [String: Date] = [:]
+    private var stallFlagged: Set<String> = []
 
     init(store: EventStore, root: String? = nil) {
         self.store = store
@@ -48,6 +54,7 @@ final class CodexWatcher {
             let offset = offsets[path] ?? 0
             if size > offset { consume(path: path, from: offset, to: size) }
         }
+        if seeded { checkStalls() }
         seeded = true
     }
 
@@ -85,10 +92,55 @@ final class CodexWatcher {
         let sessionID = Self.sessionID(fromFilename: path)
         for line in lines {
             if let event = Self.parse(line: line, sessionID: sessionID) {
+                trackStallState(event)
                 DispatchQueue.main.async {
                     self.store.handle(event: event) { _, _ in }   // monitor-only: decisions discarded
                 }
             }
+        }
+    }
+
+    // MARK: - Approval stall nudge
+
+    private func trackStallState(_ event: AgentEvent) {
+        let sid = event.sessionId
+        switch event.eventType {
+        case .toolStart:
+            pendingCallAt[sid] = Date()
+            clearStall(sid)
+        case .toolEnd:
+            pendingCallAt.removeValue(forKey: sid)
+            clearStall(sid)
+        case .notification where event.status == "done" || event.userPrompt != nil:
+            pendingCallAt.removeValue(forKey: sid)
+            clearStall(sid)
+        default:
+            break
+        }
+    }
+
+    private func clearStall(_ sid: String) {
+        guard stallFlagged.remove(sid) != nil else { return }
+        let e = AgentEvent(agent: .codex, sessionId: sid, eventType: .notification,
+                           toolName: nil, toolInputSummary: nil, cwd: nil,
+                           terminalPid: nil, timestamp: nil, status: "working",
+                           sessionTitle: nil, userPrompt: nil, assistantReply: nil,
+                           tasks: nil, origin: nil, agentPid: nil, questionOptions: nil)
+        DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
+    }
+
+    private func checkStalls() {
+        let now = Date()
+        for (sid, at) in pendingCallAt where !stallFlagged.contains(sid) {
+            guard now.timeIntervalSince(at) > Self.stallSecs else { continue }
+            stallFlagged.insert(sid)
+            let e = AgentEvent(agent: .codex, sessionId: sid, eventType: .notification,
+                               toolName: nil,
+                               toolInputSummary: "May need your approval in Codex (command pending)",
+                               cwd: nil, terminalPid: nil, timestamp: nil, status: "waiting",
+                               sessionTitle: nil, userPrompt: nil, assistantReply: nil,
+                               tasks: nil, origin: nil, agentPid: nil, questionOptions: nil)
+            DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
         }
     }
 
@@ -187,6 +239,8 @@ final class CodexWatcher {
                     e.toolInputSummary = String(args.prefix(300))
                 }
                 return e
+            case "function_call_output":
+                return event(.toolEnd)
             default:
                 return nil
             }
