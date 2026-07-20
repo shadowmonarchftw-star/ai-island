@@ -52,6 +52,7 @@ class App:
                             font=("Segoe UI", 9, "bold"), padx=14, pady=3)
         self.bar.pack()
         self.bar.bind("<Button-1>", lambda e: self.toggle_panel())
+        self.bar.bind("<Button-3>", self.bar_menu)   # right-click: quit lives here
         self.place_bar()
 
         self.panel = None
@@ -352,6 +353,14 @@ class App:
                 tk.Button(btns, text="✕ Deny", bg="#7a2626", fg=FG, relief="flat",
                           font=("Segoe UI", 9, "bold"), padx=14,
                           command=do_deny).pack(side="left")
+
+    def bar_menu(self, event):
+        m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG)
+        m.add_command(label="Show board", command=self.show_panel)
+        m.add_command(label="Settings", command=self.show_settings)
+        m.add_separator()
+        m.add_command(label="Quit AI Island", command=self.root.destroy)
+        m.tk_popup(event.x_root, event.y_root)
 
     def toggle_expand(self, key):
         if key in self.expanded:
