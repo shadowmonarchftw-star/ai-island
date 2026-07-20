@@ -9,9 +9,13 @@ OUT="$REPO_DIR/dist/AIIsland-windows.zip"
 STAGE="$REPO_DIR/dist/win-stage/AIIsland"
 
 rm -rf "$REPO_DIR/dist/win-stage" "$OUT"
-mkdir -p "$STAGE/adapters"
+mkdir -p "$STAGE/adapters" "$STAGE/scripts"
 cp -R "$REPO_DIR/windows" "$STAGE/windows"
 cp "$REPO_DIR/adapters/ai-island-opencode.js" "$STAGE/adapters/"
+# Bash adapters + remote installer: needed only to set up SSH remote hosts
+# (run from Git Bash/WSL: scripts/setup-remote.sh user@host).
+cp "$REPO_DIR"/adapters/adapter-*.sh "$STAGE/adapters/"
+cp "$REPO_DIR/scripts/install-hooks.sh" "$REPO_DIR/scripts/setup-remote.sh" "$STAGE/scripts/"
 cp "$REPO_DIR/VERSION" "$STAGE/" 2>/dev/null || true
 cd "$REPO_DIR/dist/win-stage"
 zip -rq "$OUT" AIIsland -x "*/__pycache__/*"
