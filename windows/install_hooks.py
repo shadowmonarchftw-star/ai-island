@@ -21,12 +21,19 @@ DRY = "--dry-run" in sys.argv
 UNINSTALL = "--uninstall" in sys.argv
 
 
-def cmd_for(agent):
-    return f'"{PY}" "{DEST_ADAPTER}" {agent}'
+def cmd_for(agent, powershell=False):
+    # Claude Code executes hook commands via PowerShell on Windows, where a
+    # leading quoted path is a string literal, not an invocation — it needs
+    # the & call operator. cmd.exe (gemini/codex/cursor) executes the plain
+    # quoted form fine and would choke on &.
+    prefix = "& " if powershell else ""
+    return f'{prefix}"{PY}" "{DEST_ADAPTER}" {agent}'
 
 
-def entry(agent, timeout, matcher=None, name=None):
-    hook = {"type": "command", "command": cmd_for(agent), "timeout": timeout}
+def entry(agent, timeout, matcher=None, name=None, powershell=False):
+    hook = {"type": "command", "command": cmd_for(agent, powershell), "timeout": timeout}
+    if powershell:
+        hook["shell"] = "powershell"
     if name:
         hook["name"] = name
     e = {"hooks": [hook]}
@@ -37,13 +44,13 @@ def entry(agent, timeout, matcher=None, name=None):
 
 TARGETS = [
     (os.path.join(HOME, ".claude", "settings.json"), "claude", {
-        "SessionStart": entry("claude", 600),
-        "SessionEnd": entry("claude", 600),
-        "PreToolUse": entry("claude", 600, matcher="*"),
-        "PermissionRequest": entry("claude", 3600, matcher="*"),
-        "Notification": entry("claude", 600),
-        "Stop": entry("claude", 600),
-        "UserPromptSubmit": entry("claude", 600),
+        "SessionStart": entry("claude", 600, powershell=True),
+        "SessionEnd": entry("claude", 600, powershell=True),
+        "PreToolUse": entry("claude", 600, matcher="*", powershell=True),
+        "PermissionRequest": entry("claude", 3600, matcher="*", powershell=True),
+        "Notification": entry("claude", 600, powershell=True),
+        "Stop": entry("claude", 600, powershell=True),
+        "UserPromptSubmit": entry("claude", 600, powershell=True),
     }),
     (os.path.join(HOME, ".codex", "hooks.json"), "codex", {
         "SessionStart": entry("codex", 600),
