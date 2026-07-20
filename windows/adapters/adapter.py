@@ -70,6 +70,20 @@ def summary_of(tool_input):
     return s[:300] if s != "{}" else ""
 
 
+def detect_origin():
+    env = os.environ
+    if env.get("SSH_CONNECTION"):
+        return "ssh"
+    tp = (env.get("TERM_PROGRAM") or "").lower()
+    if tp == "vscode":
+        return "cursor" if env.get("CURSOR_TRACE_ID") else "vscode"
+    if "warp" in tp:
+        return "warp"
+    if env.get("TERMINAL_EMULATOR", "").lower().find("jetbrains") >= 0:
+        return "jetbrains"
+    return None
+
+
 def build_event(agent, p):
     hook = p.get("hook_event_name", "")
     tmap = TYPE_MAPS[agent]
@@ -90,6 +104,9 @@ def build_event(agent, p):
     ppid = os.getppid()
     if ppid > 1:
         ev["agent_pid"] = ppid
+    origin = detect_origin()
+    if origin and agent != "cursor":
+        ev["origin"] = origin
     if agent == "cursor":
         if hook == "beforeSubmitPrompt":
             ev["user_prompt"] = (p.get("prompt") or "")[:300]
