@@ -243,7 +243,7 @@ class Store:
                     s["status"] = "working"
                 elif st == "waiting":
                     s["status"] = "waiting"
-                    s["activity"] = "Waiting for your input"
+                    s["activity"] = ev.get("tool_input_summary") or "Waiting for your input"
                     waiting_cb = dict(s)
             elif etype == "permission_request":
                 self._resolve_pending_locked(s, ("none", None))
