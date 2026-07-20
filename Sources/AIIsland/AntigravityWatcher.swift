@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// Monitor-only integration for Google Antigravity. No hooks API exists, but
 /// each conversation writes plaintext state under
@@ -19,6 +20,8 @@ final class AntigravityWatcher {
     private var taskMtimes: [String: Date] = [:]
     private var titleMtimes: [String: Date] = [:]
     private var seeded = false
+    /// Convos whose pending question we've already surfaced.
+    private var questionFlagged: Set<String> = []
 
     init(store: EventStore, roots: [String]? = nil) {
         self.store = store
@@ -70,10 +73,13 @@ final class AntigravityWatcher {
                 continue
             }
             let offset = offsets[transcript] ?? 0
+            let origin: SessionOrigin = root.contains("antigravity-ide") ? .antigravityIDE : .antigravity
             if size > offset {
-                let origin: SessionOrigin = root.contains("antigravity-ide") ? .antigravityIDE : .antigravity
                 consumeTranscript(path: transcript, convo: convo, from: offset, to: size, origin: origin)
                 refreshSidecars(dir: dir, convo: convo, fm: fm)
+            }
+            if seeded {
+                checkPendingQuestion(root: root, convo: convo, origin: origin)
             }
         }
     }
@@ -128,6 +134,77 @@ final class AntigravityWatcher {
             e.sessionTitle = String(summary.prefix(120))
             DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
         }
+    }
+
+    // MARK: - Pending questions (conversation sqlite)
+
+    /// Antigravity questions never reach the transcript — they live in
+    /// `conversations/<id>.db`, `steps` table: step_type 138 + status 9 while
+    /// awaiting the user's answer. Display-only: no answer channel exists,
+    /// the card sends the user to Antigravity. Reverse-engineered schema.
+    private func checkPendingQuestion(root: String, convo: String, origin: SessionOrigin) {
+        let dbPath = ((root as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent("conversations/\(convo).db")
+        guard FileManager.default.fileExists(atPath: dbPath) else { return }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2("file:\(dbPath)?immutable=1", &db,
+                              SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+              let db else { return }
+        defer { sqlite3_close(db) }
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db,
+            "SELECT step_type, status, step_payload FROM steps ORDER BY idx DESC LIMIT 1",
+            -1, &stmt, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return }
+
+        let stepType = sqlite3_column_int(stmt, 0)
+        let status = sqlite3_column_int(stmt, 1)
+        let pendingQuestion = stepType == 138 && status == 9
+
+        if pendingQuestion, !questionFlagged.contains(convo) {
+            questionFlagged.insert(convo)
+            var question = "Antigravity is asking you a question"
+            if let bytes = sqlite3_column_blob(stmt, 2) {
+                let count = Int(sqlite3_column_bytes(stmt, 2))
+                let data = Data(bytes: bytes, count: count)
+                if let q = Self.extractQuestion(from: data) { question = q }
+            }
+            var e = Self.baseEvent(convo: convo)
+            e.origin = origin.rawValue
+            e.status = "waiting"
+            e.toolInputSummary = "Q: " + question + " — answer in Antigravity"
+            DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
+        } else if !pendingQuestion, questionFlagged.contains(convo) {
+            questionFlagged.remove(convo)
+            var e = Self.baseEvent(convo: convo)
+            e.origin = origin.rawValue
+            e.status = "working"
+            DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
+        }
+    }
+
+    /// Pulls `questions[0].question` out of the step's proto blob by locating
+    /// the embedded JSON and brace-balancing to its end.
+    static func extractQuestion(from data: Data) -> String? {
+        guard let start = data.range(of: Data("{\"questions\"".utf8))?.lowerBound else { return nil }
+        var depth = 0
+        var end = start
+        for i in start..<min(data.count, start + 8192) {
+            let b = data[i]
+            if b == UInt8(ascii: "{") { depth += 1 }
+            if b == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { end = i + 1; break }
+            }
+        }
+        guard end > start,
+              let obj = try? JSONSerialization.jsonObject(with: data[start..<end]) as? [String: Any],
+              let questions = obj["questions"] as? [[String: Any]],
+              let text = questions.first?["question"] as? String else { return nil }
+        return String(text.prefix(200))
     }
 
     // MARK: - Parsing

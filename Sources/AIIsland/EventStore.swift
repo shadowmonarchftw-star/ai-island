@@ -112,7 +112,8 @@ final class EventStore: ObservableObject {
                 if session.pending == nil { session.status = .working }
             case "waiting":
                 session.status = .waiting
-                session.currentActivity = "Waiting for your input"
+                session.currentActivity = event.toolInputSummary?.isEmpty == false
+                    ? event.toolInputSummary : "Waiting for your input"
             default: break
             }
             respond(.none, nil)

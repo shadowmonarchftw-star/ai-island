@@ -603,6 +603,7 @@ class AntigravityWatcher(TailWatcher):
         self.sidecar_mtimes = {}
         self.last_step = {}   # convo -> (type, status, seen_at, origin)
         self.stalled = set()
+        self.question_flagged = set()
 
     def scan(self):
         self._check_stalls()
@@ -625,6 +626,8 @@ class AntigravityWatcher(TailWatcher):
                 self.consume(transcript, lambda obj, c=convo, o=origin: self.parse(obj, c, o))
                 if self.offsets.get(transcript, 0) != before:
                     self.sidecars(d, convo, origin)
+                if self.seeded:
+                    self.check_pending_question(root, convo, origin)
 
     def parse(self, obj, convo, origin):
         t = obj.get("type")
@@ -677,6 +680,48 @@ class AntigravityWatcher(TailWatcher):
                 "origin": origin,
                 "tool_input_summary": "May need your attention in Antigravity (command pending)",
             })
+
+    def check_pending_question(self, root, convo, origin):
+        """Antigravity questions never hit the transcript — they live in
+        conversations/<id>.db steps: step_type 138 + status 9 while awaiting
+        the answer. Display-only nudge (no answer channel). Reverse-engineered."""
+        import sqlite3 as sq
+        db_path = os.path.join(os.path.dirname(root), "conversations", f"{convo}.db")
+        if not os.path.exists(db_path):
+            return
+        try:
+            con = sq.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+            row = con.execute(
+                "SELECT step_type, status, step_payload FROM steps ORDER BY idx DESC LIMIT 1"
+            ).fetchone()
+            con.close()
+        except sq.Error:
+            return
+        if not row:
+            return
+        step_type, status, payload = row
+        pending = step_type == 138 and status == 9
+        if pending and convo not in self.question_flagged:
+            self.question_flagged.add(convo)
+            question = "Antigravity is asking you a question"
+            try:
+                blob = payload if isinstance(payload, bytes) else str(payload).encode()
+                i = blob.find(b'{"questions"')
+                if i >= 0:
+                    q = json.JSONDecoder().raw_decode(
+                        blob[i:i + 8192].decode("utf-8", "replace"))[0]
+                    question = (q["questions"][0].get("question") or question)[:200]
+            except (ValueError, KeyError, IndexError):
+                pass
+            self.emit({"agent": "antigravity", "session_id": convo,
+                       "event_type": "notification", "status": "waiting",
+                       "origin": origin,
+                       "tool_input_summary": f"Q: {question} — answer in Antigravity"})
+        elif not pending and convo in self.question_flagged:
+            self.question_flagged.discard(convo)
+            self.emit({"agent": "antigravity", "session_id": convo,
+                       "event_type": "notification", "status": "working",
+                       "origin": origin})
 
     def sidecars(self, d, convo, origin):
         base = {"agent": "antigravity", "session_id": convo,
