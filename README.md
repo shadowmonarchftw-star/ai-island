@@ -100,8 +100,10 @@ Agents on a remote host can report to your local island — with working
 Allow/Deny — via an SSH reverse tunnel:
 
 ```bash
-# On the remote host (Linux fine — adapters are bash+python3+curl):
-git clone <this repo> ~/.aiisland/src && ~/.aiisland/src/scripts/install-hooks.sh
+# One command from your machine — copies the adapters over SSH and wires the
+# remote hooks. No repo access needed on the remote (Linux fine — adapters
+# are bash+python3+curl):
+scripts/setup-remote.sh user@host
 
 # Connect with the tunnel (or add "RemoteForward 43117 127.0.0.1:43117"
 # to that host's block in ~/.ssh/config to make it automatic):
