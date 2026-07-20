@@ -588,6 +588,11 @@ class CodexWatcher(TailWatcher):
 class AntigravityWatcher(TailWatcher):
     interval = 2.5
 
+    # A command step stuck in RUNNING this long likely means Antigravity is
+    # waiting for the user's approval in its own window. Best-effort nudge —
+    # long builds can false-positive; tune via env.
+    STALL_SECS = int(os.environ.get("ISLAND_AG_STALL_SECS", "45"))
+
     def __init__(self, store, roots=None):
         super().__init__(store)
         env = os.environ.get("ISLAND_ANTIGRAVITY_DIR")
@@ -596,8 +601,11 @@ class AntigravityWatcher(TailWatcher):
             os.path.join(HOME, ".gemini", "antigravity-ide", "brain"),
         ])
         self.sidecar_mtimes = {}
+        self.last_step = {}   # convo -> (type, status, seen_at, origin)
+        self.stalled = set()
 
     def scan(self):
+        self._check_stalls()
         cutoff = time.time() - 48 * 3600
         for root in self.roots:
             if not os.path.isdir(root):
@@ -635,11 +643,15 @@ class AntigravityWatcher(TailWatcher):
                 return
             base["assistant_reply"] = content[:500]
             base["status"] = "done"
+            self.last_step.pop(convo, None)
+            self.stalled.discard(convo)
         elif t in ("RUN_COMMAND", "CODE_ACTION", "VIEW_FILE", "GREP_SEARCH",
                    "LIST_DIRECTORY", "GENERIC"):
             base["event_type"] = "tool_start"
             base["tool_name"] = t.lower()
             base["tool_input_summary"] = content[:300]
+            self.last_step[convo] = (t, obj.get("status"), time.time(), origin)
+            self.stalled.discard(convo)
         elif t == "ERROR_MESSAGE":
             if not content:
                 return
@@ -647,6 +659,24 @@ class AntigravityWatcher(TailWatcher):
         else:
             return
         self.emit(base)
+
+    def _check_stalls(self):
+        """Command step stuck in RUNNING → orange 'check Antigravity' nudge."""
+        now = time.time()
+        for convo, (typ, status, seen_at, origin) in list(self.last_step.items()):
+            if convo in self.stalled or status != "RUNNING":
+                continue
+            if typ not in ("RUN_COMMAND", "GENERIC"):
+                continue
+            if now - seen_at < self.STALL_SECS:
+                continue
+            self.stalled.add(convo)
+            self.emit({
+                "agent": "antigravity", "session_id": convo,
+                "event_type": "notification", "status": "waiting",
+                "origin": origin,
+                "tool_input_summary": "May need your attention in Antigravity (command pending)",
+            })
 
     def sidecars(self, d, convo, origin):
         base = {"agent": "antigravity", "session_id": convo,
