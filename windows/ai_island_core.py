@@ -33,6 +33,52 @@ ORIGIN_APPS = {
 }
 
 
+CONFIG_PATH = os.path.join(HOME, ".aiisland", "config.json")
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_config(cfg):
+    try:
+        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except OSError:
+        pass
+
+
+def hook_health():
+    """[(agent, ok, detail)] — mirrors the macOS HookHealth checks."""
+    adapter = os.path.join(HOME, ".aiisland", "adapter.py")
+    out = []
+    for agent, path in [
+        ("Claude Code", os.path.join(HOME, ".claude", "settings.json")),
+        ("Codex CLI", os.path.join(HOME, ".codex", "hooks.json")),
+        ("Gemini CLI", os.path.join(HOME, ".gemini", "settings.json")),
+        ("Cursor", os.path.join(HOME, ".cursor", "hooks.json")),
+    ]:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            json.loads(text)
+            ok = adapter.replace("\\", "\\\\") in text or adapter in text
+            out.append((agent, ok, "hooks wired" if ok else "our entries missing (run install_hooks.py)"))
+        except FileNotFoundError:
+            out.append((agent, False, "no config (run install_hooks.py)"))
+        except (OSError, json.JSONDecodeError):
+            out.append((agent, False, "config unreadable/invalid"))
+    plugin = os.path.join(HOME, ".config", "opencode", "plugins", "ai-island.js")
+    out.append(("OpenCode", os.path.exists(plugin),
+                "plugin installed" if os.path.exists(plugin) else "plugin not installed"))
+    return out
+
+
 def log(msg):
     line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {msg}\n"
     try:

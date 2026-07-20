@@ -10,7 +10,7 @@ import tkinter as tk
 
 from ai_island_core import (
     AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread, Store,
-    fetch_usage, log, start_server,
+    fetch_usage, hook_health, load_config, log, save_config, start_server,
 )
 
 try:
@@ -40,6 +40,8 @@ class App:
         self.store = Store()
         self.store.on_waiting = self.on_waiting
         self.usage = {}
+        self.config = load_config()
+        self.settings_win = None
 
         self.root = tk.Tk()
         self.root.overrideredirect(True)
@@ -59,7 +61,80 @@ class App:
         AntigravityWatcher(self.store).start()
         LivenessThread(self.store).start()
         threading.Thread(target=self.usage_loop, daemon=True).start()
+        self.start_tray()
         self.tick()
+
+    # ------------------------------------------------------------ tray
+    # System-tray icon (next to volume/clock). Needs pystray + Pillow;
+    # silently absent without them — the bar's ⚙ button still opens Settings.
+    def start_tray(self):
+        try:
+            import pystray
+            from PIL import Image, ImageDraw
+        except ImportError:
+            log("tray: pystray/Pillow not installed — tray icon disabled")
+            return
+
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([4, 16, 60, 48], radius=14, fill=(10, 10, 12, 255))
+        d.ellipse([44, 26, 56, 38], fill=(115, 230, 115, 255))
+
+        def ui(fn):
+            return lambda *a: self.root.after(0, fn)
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Show board", ui(self.show_panel), default=True),
+            pystray.MenuItem("Settings", ui(self.show_settings)),
+            pystray.MenuItem("Quit AI Island", ui(self.root.destroy)),
+        )
+        icon = pystray.Icon("ai-island", img, "AI Island", menu)
+        threading.Thread(target=icon.run, daemon=True).start()
+
+    # -------------------------------------------------------- settings
+    def show_settings(self):
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            return
+        w = tk.Toplevel(self.root)
+        self.settings_win = w
+        w.title("AI Island Settings")
+        w.configure(bg=BG)
+        w.attributes("-topmost", True)
+        w.geometry("+120+120")
+        frame = tk.Frame(w, bg=BG, padx=14, pady=12)
+        frame.pack()
+
+        tk.Label(frame, text="AI Island Settings", bg=BG, fg=FG,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(0, 8))
+
+        muted_var = tk.BooleanVar(value=self.config.get("muted", False))
+
+        def toggle_mute():
+            self.config["muted"] = muted_var.get()
+            save_config(self.config)
+
+        tk.Checkbutton(frame, text="Mute needs-input sound", variable=muted_var,
+                       command=toggle_mute, bg=BG, fg=FG2, selectcolor=CARD,
+                       activebackground=BG, font=("Segoe UI", 9)).pack(anchor="w")
+
+        tk.Label(frame, text="Hook health", bg=BG, fg=FG,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
+        for agent, ok, detail in hook_health():
+            row = tk.Frame(frame, bg=BG)
+            row.pack(fill="x", anchor="w")
+            tk.Label(row, text="✓" if ok else "!", bg=BG,
+                     fg=(GREEN if ok else ORANGE),
+                     font=("Segoe UI", 9, "bold")).pack(side="left")
+            tk.Label(row, text=f" {agent} — {detail}", bg=BG, fg=FG3,
+                     font=("Segoe UI", 8)).pack(side="left")
+
+        btns = tk.Frame(frame, bg=BG)
+        btns.pack(fill="x", pady=(12, 0))
+        tk.Button(btns, text="Close", command=w.destroy, bg=CARD, fg=FG,
+                  relief="flat", padx=12).pack(side="left")
+        tk.Button(btns, text="Quit AI Island", command=self.root.destroy,
+                  bg="#7a2626", fg=FG, relief="flat", padx=12).pack(side="right")
 
     # ---------------------------------------------------------------- bar
 
@@ -86,7 +161,8 @@ class App:
         self.root.after(500, self.tick)
 
     def on_waiting(self, session):
-        beep()
+        if not self.config.get("muted"):
+            beep()
         self.root.after(0, self.show_panel)
 
     # -------------------------------------------------------------- panel
@@ -134,6 +210,8 @@ class App:
             tk.Label(head, text="   ".join(parts), bg=BG, fg=FG3,
                      font=("Segoe UI", 8)).pack(side="left", padx=10)
         tk.Button(head, text="✕", command=self.hide_panel, bg=BG, fg=FG3,
+                  relief="flat", font=("Segoe UI", 9)).pack(side="right")
+        tk.Button(head, text="⚙", command=self.show_settings, bg=BG, fg=FG3,
                   relief="flat", font=("Segoe UI", 9)).pack(side="right")
 
         snap = self.store.snapshot()

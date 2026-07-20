@@ -18,6 +18,13 @@ watchers. Python 3.9+, stdlib only — no packages to install.
 **Option A — with Python installed** (python.org, check "Add to PATH"):
 double-click `ai_island.pyw`. That's it. Bar appears top-center.
 
+Optional but recommended — system-tray icon next to the volume/clock
+(menu: Show board / Settings / Quit):
+```
+pip install pystray pillow
+```
+Without it the app still runs; Settings opens from the ⚙ button on the panel.
+
 **Option B — standalone .exe** (for machines without Python):
 on any Windows machine with Python, run `build-exe.bat` (uses PyInstaller),
 then ship `dist\AIIsland.exe`. First run shows a **SmartScreen** warning

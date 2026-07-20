@@ -33,6 +33,10 @@ if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
 Move-Item (Join-Path $extract "ai-island-main") $dst
 Remove-Item $tmp -Force
 
+Write-Host "==> Installing tray-icon support (optional)"
+python -m pip install --quiet --user pystray pillow 2>$null
+if ($LASTEXITCODE -ne 0) { Write-Host "   (pystray install failed — app works, tray icon disabled)" }
+
 Write-Host "==> Wiring agent hooks (configs backed up to .bak)"
 python "$dst\windows\install_hooks.py"
 
