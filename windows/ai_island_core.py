@@ -607,6 +607,9 @@ class AntigravityWatcher(TailWatcher):
 
     def scan(self):
         self._check_stalls()
+        if self.seeded:
+            for root in self.roots:
+                self._check_conversations(root)
         cutoff = time.time() - 48 * 3600
         for root in self.roots:
             if not os.path.isdir(root):
@@ -626,8 +629,6 @@ class AntigravityWatcher(TailWatcher):
                 self.consume(transcript, lambda obj, c=convo, o=origin: self.parse(obj, c, o))
                 if self.offsets.get(transcript, 0) != before:
                     self.sidecars(d, convo, origin)
-                if self.seeded:
-                    self.check_pending_question(root, convo, origin)
 
     def parse(self, obj, convo, origin):
         t = obj.get("type")
@@ -681,14 +682,31 @@ class AntigravityWatcher(TailWatcher):
                 "tool_input_summary": "May need your attention in Antigravity (command pending)",
             })
 
-    def check_pending_question(self, root, convo, origin):
-        """Antigravity questions never hit the transcript — they live in
-        conversations/<id>.db steps: step_type 138 + status 9 while awaiting
-        the answer. Display-only nudge (no answer channel). Reverse-engineered."""
-        import sqlite3 as sq
-        db_path = os.path.join(os.path.dirname(root), "conversations", f"{convo}.db")
-        if not os.path.exists(db_path):
+    def _check_conversations(self, root):
+        """Pending-attention pass over conversation dbs — questions AND
+        command approvals never reach the transcript. Any last step with
+        status 9 awaits the user (138 = question, 21 = command approval, …).
+        Display-only; reverse-engineered schema, fails silent."""
+        conv_dir = os.path.join(os.path.dirname(root), "conversations")
+        origin = "antigravity-ide" if "antigravity-ide" in root else "antigravity"
+        cutoff = time.time() - 48 * 3600
+        try:
+            files = os.listdir(conv_dir)
+        except OSError:
             return
+        for f in files:
+            if not f.endswith(".db"):
+                continue
+            path = os.path.join(conv_dir, f)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    continue
+            except OSError:
+                continue
+            self._check_pending_attention(path, f[:-3], origin)
+
+    def _check_pending_attention(self, db_path, convo, origin):
+        import sqlite3 as sq
         try:
             con = sq.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
             row = con.execute(
@@ -699,29 +717,40 @@ class AntigravityWatcher(TailWatcher):
             return
         if not row:
             return
-        step_type, status, payload = row
-        pending = step_type == 138 and status == 9
+        _, status, payload = row
+        pending = status == 9
         if pending and convo not in self.question_flagged:
             self.question_flagged.add(convo)
-            question = "Antigravity is asking you a question"
-            try:
-                blob = payload if isinstance(payload, bytes) else str(payload).encode()
-                i = blob.find(b'{"questions"')
-                if i >= 0:
-                    q = json.JSONDecoder().raw_decode(
-                        blob[i:i + 8192].decode("utf-8", "replace"))[0]
-                    question = (q["questions"][0].get("question") or question)[:200]
-            except (ValueError, KeyError, IndexError):
-                pass
+            message = self._attention_message(payload) or "Needs your attention in Antigravity"
             self.emit({"agent": "antigravity", "session_id": convo,
                        "event_type": "notification", "status": "waiting",
                        "origin": origin,
-                       "tool_input_summary": f"Q: {question} — answer in Antigravity"})
+                       "tool_input_summary": f"{message} — respond in Antigravity"})
         elif not pending and convo in self.question_flagged:
             self.question_flagged.discard(convo)
             self.emit({"agent": "antigravity", "session_id": convo,
                        "event_type": "notification", "status": "working",
                        "origin": origin})
+
+    @staticmethod
+    def _attention_message(payload):
+        try:
+            blob = payload if isinstance(payload, bytes) else str(payload or "").encode()
+            i = blob.find(b'{"')
+            if i < 0:
+                return None
+            obj = json.JSONDecoder().raw_decode(blob[i:i + 8192].decode("utf-8", "replace"))[0]
+        except (ValueError, IndexError):
+            return None
+        qs = obj.get("questions")
+        if isinstance(qs, list) and qs and qs[0].get("question"):
+            return "Q: " + qs[0]["question"][:180]
+        if obj.get("toolSummary"):
+            cmd = obj.get("CommandLine")
+            return "Approve: " + obj["toolSummary"][:120] + (f" ({cmd[:60]})" if cmd else "")
+        if obj.get("CommandLine"):
+            return "Approve command: " + obj["CommandLine"][:120]
+        return None
 
     def sidecars(self, d, convo, origin):
         base = {"agent": "antigravity", "session_id": convo,

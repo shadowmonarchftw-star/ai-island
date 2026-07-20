@@ -53,8 +53,28 @@ final class AntigravityWatcher {
     // MARK: - Scan
 
     private func scan() {
-        for root in roots { scanRoot(root) }
+        for root in roots {
+            scanRoot(root)
+            if seeded { checkConversations(root: root) }
+        }
         seeded = true
+    }
+
+    /// Pending-attention pass over conversation dbs — independent of the
+    /// transcripts, because approval/question steps never reach them.
+    private func checkConversations(root: String) {
+        let fm = FileManager.default
+        let convDir = ((root as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent("conversations")
+        guard let files = try? fm.contentsOfDirectory(atPath: convDir) else { return }
+        let origin: SessionOrigin = root.contains("antigravity-ide") ? .antigravityIDE : .antigravity
+        let cutoff = Date().addingTimeInterval(-48 * 3600)
+        for file in files where file.hasSuffix(".db") {
+            let path = (convDir as NSString).appendingPathComponent(file)
+            guard let mtime = (try? fm.attributesOfItem(atPath: path)[.modificationDate]) as? Date,
+                  mtime > cutoff else { continue }
+            checkPendingAttention(dbPath: path, convo: String(file.dropLast(3)), origin: origin)
+        }
     }
 
     private func scanRoot(_ root: String) {
@@ -77,9 +97,6 @@ final class AntigravityWatcher {
             if size > offset {
                 consumeTranscript(path: transcript, convo: convo, from: offset, to: size, origin: origin)
                 refreshSidecars(dir: dir, convo: convo, fm: fm)
-            }
-            if seeded {
-                checkPendingQuestion(root: root, convo: convo, origin: origin)
             }
         }
     }
@@ -138,15 +155,12 @@ final class AntigravityWatcher {
 
     // MARK: - Pending questions (conversation sqlite)
 
-    /// Antigravity questions never reach the transcript — they live in
-    /// `conversations/<id>.db`, `steps` table: step_type 138 + status 9 while
-    /// awaiting the user's answer. Display-only: no answer channel exists,
-    /// the card sends the user to Antigravity. Reverse-engineered schema.
-    private func checkPendingQuestion(root: String, convo: String, origin: SessionOrigin) {
-        let dbPath = ((root as NSString).deletingLastPathComponent as NSString)
-            .appendingPathComponent("conversations/\(convo).db")
-        guard FileManager.default.fileExists(atPath: dbPath) else { return }
-
+    /// Questions AND command approvals never reach the transcript — they live
+    /// in `conversations/<id>.db`, `steps` table. Any last step with status 9
+    /// is awaiting the user (138 = ask_question, 21 = command approval, …).
+    /// Display-only: no answer channel exists; the card sends the user to
+    /// Antigravity. Reverse-engineered schema.
+    private func checkPendingAttention(dbPath: String, convo: String, origin: SessionOrigin) {
         var db: OpaquePointer?
         guard sqlite3_open_v2("file:\(dbPath)?immutable=1", &db,
                               SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
@@ -160,24 +174,23 @@ final class AntigravityWatcher {
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else { return }
 
-        let stepType = sqlite3_column_int(stmt, 0)
         let status = sqlite3_column_int(stmt, 1)
-        let pendingQuestion = stepType == 138 && status == 9
+        let pending = status == 9
 
-        if pendingQuestion, !questionFlagged.contains(convo) {
+        if pending, !questionFlagged.contains(convo) {
             questionFlagged.insert(convo)
-            var question = "Antigravity is asking you a question"
+            var message = "Needs your attention in Antigravity"
             if let bytes = sqlite3_column_blob(stmt, 2) {
                 let count = Int(sqlite3_column_bytes(stmt, 2))
                 let data = Data(bytes: bytes, count: count)
-                if let q = Self.extractQuestion(from: data) { question = q }
+                if let m = Self.attentionMessage(from: data) { message = m }
             }
             var e = Self.baseEvent(convo: convo)
             e.origin = origin.rawValue
             e.status = "waiting"
-            e.toolInputSummary = "Q: " + question + " — answer in Antigravity"
+            e.toolInputSummary = message + " — respond in Antigravity"
             DispatchQueue.main.async { self.store.handle(event: e) { _, _ in } }
-        } else if !pendingQuestion, questionFlagged.contains(convo) {
+        } else if !pending, questionFlagged.contains(convo) {
             questionFlagged.remove(convo)
             var e = Self.baseEvent(convo: convo)
             e.origin = origin.rawValue
@@ -186,10 +199,10 @@ final class AntigravityWatcher {
         }
     }
 
-    /// Pulls `questions[0].question` out of the step's proto blob by locating
-    /// the embedded JSON and brace-balancing to its end.
-    static func extractQuestion(from data: Data) -> String? {
-        guard let start = data.range(of: Data("{\"questions\"".utf8))?.lowerBound else { return nil }
+    /// Builds a human line from the pending step's proto blob: the first
+    /// embedded JSON object holds either a question or a command approval.
+    static func attentionMessage(from data: Data) -> String? {
+        guard let start = data.range(of: Data("{\"".utf8))?.lowerBound else { return nil }
         var depth = 0
         var end = start
         for i in start..<min(data.count, start + 8192) {
@@ -201,10 +214,22 @@ final class AntigravityWatcher {
             }
         }
         guard end > start,
-              let obj = try? JSONSerialization.jsonObject(with: data[start..<end]) as? [String: Any],
-              let questions = obj["questions"] as? [[String: Any]],
-              let text = questions.first?["question"] as? String else { return nil }
-        return String(text.prefix(200))
+              let obj = try? JSONSerialization.jsonObject(with: data[start..<end]) as? [String: Any] else {
+            return nil
+        }
+        if let questions = obj["questions"] as? [[String: Any]],
+           let text = questions.first?["question"] as? String {
+            return "Q: " + String(text.prefix(180))
+        }
+        if let summary = obj["toolSummary"] as? String {
+            let cmd = obj["CommandLine"] as? String
+            return "Approve: " + String(summary.prefix(120))
+                + (cmd.map { " (\(String($0.prefix(60))))" } ?? "")
+        }
+        if let cmd = obj["CommandLine"] as? String {
+            return "Approve command: " + String(cmd.prefix(120))
+        }
+        return nil
     }
 
     // MARK: - Parsing
