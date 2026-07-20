@@ -124,6 +124,7 @@ class Store:
         self.pending = {}    # request_id -> {"event": threading.Event, "decision": (str, str|None)}
         self.on_waiting = None   # callback(session dict)
         self.changed = threading.Event()
+        self.ignored = set(load_config().get("ignored_sessions", []))
 
     def _touch(self):
         self.changed.set()
@@ -136,6 +137,8 @@ class Store:
         if agent not in AGENT_NAMES or not etype:
             raise ValueError("bad event")
         key = f"{agent}:{sid}"
+        if key in self.ignored:
+            return ("none", None)
 
         # Server-side gating for Gemini mutating tools (same as macOS app).
         if agent == "gemini" and etype == "tool_start" and ev.get("tool_name") in GEMINI_GATED:
@@ -255,6 +258,32 @@ class Store:
             h.append(item)
         del h[:-30]
 
+    def remove(self, key):
+        with self.lock:
+            s = self.sessions.pop(key, None)
+            if s:
+                self._resolve_pending_locked(s, ("none", None))
+                self._touch()
+
+    def ignore(self, key):
+        self.ignored.add(key)
+        cfg = load_config()
+        cfg["ignored_sessions"] = sorted(self.ignored)
+        save_config(cfg)
+        self.remove(key)
+
+    def unignore(self, key):
+        self.ignored.discard(key)
+        cfg = load_config()
+        cfg["ignored_sessions"] = sorted(self.ignored)
+        save_config(cfg)
+
+    def rename(self, key, label):
+        with self.lock:
+            if key in self.sessions:
+                self.sessions[key]["custom_label"] = label or None
+                self._touch()
+
     def resolve(self, request_id, decision, reason=None):
         with self.lock:
             entry = self.pending.get(request_id)
@@ -279,7 +308,8 @@ class Store:
             for s in self.sessions.values():
                 c = {k: v for k, v in s.items() if k != "history"}
                 c["history"] = list(s["history"])
-                c["label"] = os.path.basename(s["cwd"]) if s["cwd"] else s["session_id"][:8]
+                c["label"] = s.get("custom_label") or (
+                    os.path.basename(s["cwd"]) if s["cwd"] else s["session_id"][:8])
                 out.append(c)
             return out
 

@@ -42,6 +42,7 @@ class App:
         self.usage = {}
         self.config = load_config()
         self.settings_win = None
+        self.expanded = set()   # session keys with history shown
 
         self.root = tk.Tk()
         self.root.overrideredirect(True)
@@ -128,6 +129,21 @@ class App:
                      font=("Segoe UI", 9, "bold")).pack(side="left")
             tk.Label(row, text=f" {agent} — {detail}", bg=BG, fg=FG3,
                      font=("Segoe UI", 8)).pack(side="left")
+
+        if self.store.ignored:
+            tk.Label(frame, text="Ignored sessions", bg=BG, fg=FG,
+                     font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
+            for key in sorted(self.store.ignored):
+                row = tk.Frame(frame, bg=BG)
+                row.pack(fill="x", anchor="w")
+                tk.Label(row, text=key[:50], bg=BG, fg=FG3,
+                         font=("Consolas", 8)).pack(side="left")
+                tk.Button(row, text="unignore", bg=CARD, fg=FG2, relief="flat",
+                          font=("Segoe UI", 7), padx=6,
+                          command=lambda k=key, win=w: (self.store.unignore(k),
+                                                        win.destroy(),
+                                                        self.show_settings())
+                          ).pack(side="right")
 
         btns = tk.Frame(frame, bg=BG)
         btns.pack(fill="x", pady=(12, 0))
@@ -228,13 +244,24 @@ class App:
         self.panel.geometry(f"+{x}+{bar_h + 4}")
 
     def render_card(self, s):
+        key = s["id"]
         card = tk.Frame(self.frame, bg=CARD, padx=8, pady=6)
         card.pack(fill="x", pady=3)
         top = tk.Frame(card, bg=CARD)
         top.pack(fill="x")
         title = s["label"] + (f" · {s['title']}" if s.get("title") else "")
-        tk.Label(top, text=title[:70], bg=CARD, fg=FG,
-                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        title_lbl = tk.Label(top, text=title[:70], bg=CARD, fg=FG,
+                             font=("Segoe UI", 9, "bold"), cursor="hand2")
+        title_lbl.pack(side="left")
+        title_lbl.bind("<Button-1>", lambda e, k=key: self.toggle_expand(k))
+
+        def small_btn(text, cmd, tip_color=FG3):
+            tk.Button(top, text=text, command=cmd, bg=CARD, fg=tip_color,
+                      relief="flat", font=("Segoe UI", 8), padx=2).pack(side="right")
+
+        small_btn("✕", lambda k=key: self.store.remove(k))
+        small_btn("🔕", lambda k=key: self.store.ignore(k))
+        small_btn("✎", lambda k=key, lbl=s["label"]: self.rename_session(k, lbl))
         tk.Label(top, text="●", bg=CARD, fg=STATUS_COLOR.get(s["status"], FG3),
                  font=("Segoe UI", 9)).pack(side="right")
         tk.Label(top, text=AGENT_NAMES.get(s["agent"], s["agent"]), bg=BADGE.get(s["agent"], "#555"),
@@ -262,6 +289,19 @@ class App:
                                 f"{len(tasks) - done - len(prog)} open",
                      bg=CARD, fg=FG3, font=("Segoe UI", 8), anchor="w").pack(fill="x")
 
+        if key in self.expanded:
+            hist = s.get("history") or []
+            box = tk.Frame(card, bg="#101114", padx=6, pady=4)
+            box.pack(fill="x", pady=(4, 0))
+            icons = {"prompt": "›", "reply": "✳", "tool": "⚙", "error": "!"}
+            for item in hist[-8:]:
+                t = time.strftime("%H:%M", time.localtime(item.get("time", 0)))
+                tk.Label(box, text=f"{t} {icons.get(item['kind'], '·')} {item['text'][:100]}",
+                         bg="#101114", fg=FG3, font=("Consolas", 8), anchor="w",
+                         justify="left").pack(fill="x")
+            tk.Label(box, text=s.get("cwd") or "", bg="#101114", fg=FG3,
+                     font=("Consolas", 7), anchor="w").pack(fill="x")
+
         p = s.get("pending")
         if p:
             box = tk.Frame(card, bg="#26211a", padx=6, pady=5)
@@ -282,6 +322,21 @@ class App:
                       font=("Segoe UI", 9, "bold"), padx=14,
                       command=lambda: self.store.resolve(rid, "deny", "Denied from AI Island")
                       ).pack(side="left")
+
+    def toggle_expand(self, key):
+        if key in self.expanded:
+            self.expanded.discard(key)
+        else:
+            self.expanded.add(key)
+        self.render_panel()
+
+    def rename_session(self, key, current):
+        from tkinter import simpledialog
+        label = simpledialog.askstring("Rename session", "Label:",
+                                       initialvalue=current, parent=self.panel or self.root)
+        if label is not None:
+            self.store.rename(key, label.strip())
+            self.render_panel()
 
     # -------------------------------------------------------------- usage
 
