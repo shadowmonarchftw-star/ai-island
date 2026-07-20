@@ -51,7 +51,12 @@ final class Notifier {
         req.setValue("AI Island test", forHTTPHeaderField: "Title")
         req.setValue("white_check_mark", forHTTPHeaderField: "Tags")
         req.timeoutInterval = 10
-        URLSession.shared.dataTask(with: req).resume()
+        // A completion handler is required — a no-handler task on the shared
+        // session (no delegate) silently never fires the request.
+        URLSession.shared.dataTask(with: req) { _, resp, err in
+            if let err { Log.error("ntfy test push failed: \(err.localizedDescription)") }
+            else if let code = (resp as? HTTPURLResponse)?.statusCode { Log.info("ntfy test push HTTP \(code)") }
+        }.resume()
         return "Test sent to \(server)/\(topic)"
     }
 }
