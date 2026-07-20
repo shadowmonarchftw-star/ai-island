@@ -306,22 +306,52 @@ class App:
         if p:
             box = tk.Frame(card, bg="#26211a", padx=6, pady=5)
             box.pack(fill="x", pady=(4, 0))
-            tk.Label(box, text=f"✋ {p['tool_name']}", bg="#26211a", fg=ORANGE,
-                     font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
-            if p["summary"]:
-                tk.Label(box, text=p["summary"][:200], bg="#26211a", fg=FG2,
-                         font=("Consolas", 8), anchor="w", justify="left",
-                         wraplength=430).pack(fill="x")
-            btns = tk.Frame(box, bg="#26211a")
-            btns.pack(fill="x", pady=(4, 0))
             rid = p["request_id"]
-            tk.Button(btns, text="✓ Allow", bg="#1f7a33", fg=FG, relief="flat",
-                      font=("Segoe UI", 9, "bold"), padx=14,
-                      command=lambda: self.store.resolve(rid, "allow")).pack(side="left", padx=(0, 6))
-            tk.Button(btns, text="✕ Deny", bg="#7a2626", fg=FG, relief="flat",
-                      font=("Segoe UI", 9, "bold"), padx=14,
-                      command=lambda: self.store.resolve(rid, "deny", "Denied from AI Island")
-                      ).pack(side="left")
+            options = p.get("options") or []
+            if options:
+                # Question card: options as buttons; answer rides the reason.
+                tk.Label(box, text=f"❓ {p['summary'] or 'The agent has a question'}",
+                         bg="#26211a", fg=ORANGE, font=("Segoe UI", 9, "bold"),
+                         anchor="w", justify="left", wraplength=430).pack(fill="x")
+                for opt in options:
+                    tk.Button(box, text=opt, bg="#3a2f1d", fg=FG, relief="flat",
+                              font=("Segoe UI", 9), anchor="w", padx=10,
+                              command=lambda o=opt: self.store.resolve(
+                                  rid, "deny", f"The user answered: {o}")
+                              ).pack(fill="x", pady=1)
+                tk.Button(box, text="Answer in the app instead", bg="#26211a", fg=FG3,
+                          relief="flat", font=("Segoe UI", 8),
+                          command=lambda: self.store.resolve(rid, "none")
+                          ).pack(anchor="w", pady=(3, 0))
+            else:
+                tk.Label(box, text=f"✋ {p['tool_name']}", bg="#26211a", fg=ORANGE,
+                         font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
+                if p["summary"]:
+                    tk.Label(box, text=p["summary"][:200], bg="#26211a", fg=FG2,
+                             font=("Consolas", 8), anchor="w", justify="left",
+                             wraplength=430).pack(fill="x")
+                reason_var = tk.StringVar()
+                entry = tk.Entry(box, textvariable=reason_var, bg="#1a1712", fg=FG2,
+                                 insertbackground=FG2, relief="flat",
+                                 font=("Segoe UI", 8))
+                entry.pack(fill="x", pady=(4, 0), ipady=2)
+                entry.insert(0, "")
+                tk.Label(box, text="deny reason (optional) — sent to the agent",
+                         bg="#26211a", fg=FG3, font=("Segoe UI", 7),
+                         anchor="w").pack(fill="x")
+                btns = tk.Frame(box, bg="#26211a")
+                btns.pack(fill="x", pady=(4, 0))
+
+                def do_deny(r=rid, v=reason_var):
+                    reason = v.get().strip() or "Denied from AI Island"
+                    self.store.resolve(r, "deny", reason)
+
+                tk.Button(btns, text="✓ Allow", bg="#1f7a33", fg=FG, relief="flat",
+                          font=("Segoe UI", 9, "bold"), padx=14,
+                          command=lambda: self.store.resolve(rid, "allow")).pack(side="left", padx=(0, 6))
+                tk.Button(btns, text="✕ Deny", bg="#7a2626", fg=FG, relief="flat",
+                          font=("Segoe UI", 9, "bold"), padx=14,
+                          command=do_deny).pack(side="left")
 
     def toggle_expand(self, key):
         if key in self.expanded:

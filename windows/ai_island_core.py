@@ -125,9 +125,49 @@ class Store:
         self.on_waiting = None   # callback(session dict)
         self.changed = threading.Event()
         self.ignored = set(load_config().get("ignored_sessions", []))
+        self._save_timer = None
+        self._restore()
+
+    STATE_PATH = os.environ.get("ISLAND_STATE_FILE") \
+        or os.path.join(HOME, ".aiisland", "sessions.json")
 
     def _touch(self):
         self.changed.set()
+        # Debounced persistence — the board survives app restarts.
+        if self._save_timer:
+            self._save_timer.cancel()
+        self._save_timer = threading.Timer(3.0, self._save)
+        self._save_timer.daemon = True
+        self._save_timer.start()
+
+    def _save(self):
+        try:
+            with self.lock:
+                items = []
+                for s in self.sessions.values():
+                    c = {k: v for k, v in s.items() if k != "pending"}
+                    items.append(c)
+            os.makedirs(os.path.dirname(self.STATE_PATH), exist_ok=True)
+            with open(self.STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump(items, f)
+        except OSError as e:
+            log(f"persist failed: {e}")
+
+    def _restore(self):
+        try:
+            with open(self.STATE_PATH, encoding="utf-8") as f:
+                items = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return
+        cutoff = time.time() - 48 * 3600
+        for s in items:
+            key = s.get("id")
+            if not key or key in self.ignored or s.get("last_activity", 0) < cutoff:
+                continue
+            s["pending"] = None
+            if s.get("status") == "waiting":
+                s["status"] = "working"   # held request died with the old process
+            self.sessions[key] = s
 
     def handle(self, ev):
         """Returns (decision, reason) — blocks for permission requests."""
@@ -212,6 +252,7 @@ class Store:
                     "request_id": rid,
                     "tool_name": ev.get("tool_name") or "unknown tool",
                     "summary": ev.get("tool_input_summary") or "",
+                    "options": (ev.get("question_options") or [])[:6],
                 }
                 s["status"] = "waiting"
                 s["last_tool"] = ev.get("tool_name")
