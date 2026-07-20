@@ -9,6 +9,9 @@ struct SettingsView: View {
     @AppStorage("muted") private var muted = false
     @AppStorage("centerLabel") private var centerLabel = true
     @AppStorage("hideIsland") private var hideIsland = false
+    @AppStorage("ntfyTopic") private var ntfyTopic = ""
+    @AppStorage("ntfyServer") private var ntfyServer = "https://ntfy.sh"
+    @State private var pushStatus = ""
     @State private var health: [HealthItem] = []
     @State private var installerOutput = ""
     @State private var installerRunning = false
@@ -32,6 +35,19 @@ struct SettingsView: View {
                 Toggle("Play sound when a session needs input", isOn: $muted.inverted)
                 Toggle("Show activity label in the bar center (non-notch area)", isOn: $centerLabel)
                 Toggle("Hide island (menu-bar icon only)", isOn: $hideIsland)
+            }
+
+            Section("Phone / watch alerts (ntfy)") {
+                Text("Get a push on your phone (and paired watch) when a session needs input. Install the ntfy app, subscribe to a private topic name, and enter it here. Blank = off.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                TextField("Topic (e.g. ai-island-3f9k2)", text: $ntfyTopic)
+                TextField("Server", text: $ntfyServer)
+                HStack {
+                    Button("Send test push") { pushStatus = Notifier.testPush() }
+                    if !pushStatus.isEmpty {
+                        Text(pushStatus).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
             }
 
             if !ignored.isEmpty {

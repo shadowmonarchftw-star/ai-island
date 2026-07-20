@@ -120,6 +120,47 @@ class App:
                        command=toggle_mute, bg=BG, fg=FG2, selectcolor=CARD,
                        activebackground=BG, font=("Segoe UI", 9)).pack(anchor="w")
 
+        # Phone / watch alerts via ntfy
+        tk.Label(frame, text="Phone / watch alerts (ntfy)", bg=BG, fg=FG,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 2))
+        tk.Label(frame, text="Install the ntfy app, subscribe to a private topic, enter it. Blank = off.",
+                 bg=BG, fg=FG3, font=("Segoe UI", 8), wraplength=420,
+                 justify="left").pack(anchor="w")
+        topic_var = tk.StringVar(value=self.config.get("ntfy_topic", ""))
+        server_var = tk.StringVar(value=self.config.get("ntfy_server", "https://ntfy.sh"))
+
+        def save_ntfy(*_):
+            self.config["ntfy_topic"] = topic_var.get().strip()
+            self.config["ntfy_server"] = server_var.get().strip()
+            save_config(self.config)
+
+        for label, var in [("Topic:", topic_var), ("Server:", server_var)]:
+            r = tk.Frame(frame, bg=BG); r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, bg=BG, fg=FG2, font=("Segoe UI", 8),
+                     width=7, anchor="w").pack(side="left")
+            e = tk.Entry(r, textvariable=var, bg=CARD, fg=FG, insertbackground=FG,
+                         relief="flat", font=("Segoe UI", 9))
+            e.pack(side="left", fill="x", expand=True, ipady=2)
+            e.bind("<FocusOut>", save_ntfy)
+
+        push_status = tk.Label(frame, text="", bg=BG, fg=FG3, font=("Segoe UI", 8))
+
+        def test_push():
+            save_ntfy()
+            topic = topic_var.get().strip()
+            if not topic:
+                push_status.config(text="Set a topic first."); return
+            server = server_var.get().strip() or "https://ntfy.sh"
+            threading.Thread(target=self._ntfy_post,
+                             args=(f"{server}/{topic}", "AI Island test",
+                                   "If you see this on your phone, push works."),
+                             daemon=True).start()
+            push_status.config(text=f"Test sent to {server}/{topic}")
+
+        tk.Button(frame, text="Send test push", command=test_push, bg=CARD, fg=FG,
+                  relief="flat", font=("Segoe UI", 8), padx=8).pack(anchor="w", pady=(2, 0))
+        push_status.pack(anchor="w")
+
         tk.Label(frame, text="Hook health", bg=BG, fg=FG,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
         for agent, ok, detail in hook_health():
@@ -180,7 +221,30 @@ class App:
     def on_waiting(self, session):
         if not self.config.get("muted"):
             beep()
+        self.push_ntfy(session)
         self.root.after(0, self.show_panel)
+
+    def push_ntfy(self, session):
+        topic = (self.config.get("ntfy_topic") or "").strip()
+        if not topic:
+            return
+        server = (self.config.get("ntfy_server") or "https://ntfy.sh").strip()
+        title = f"{session.get('label', 'Session')} needs your input"
+        p = session.get("pending") or {}
+        body = (f"{p['tool_name']}: {p.get('summary', '')[:140]}" if p
+                else session.get("activity") or "waiting")
+        threading.Thread(target=self._ntfy_post,
+                         args=(f"{server}/{topic}", title, body), daemon=True).start()
+
+    @staticmethod
+    def _ntfy_post(url, title, body):
+        import urllib.request
+        try:
+            req = urllib.request.Request(url, data=body.encode(), headers={
+                "Title": title, "Tags": "orange_circle", "Priority": "default"})
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception as e:
+            log(f"ntfy push failed: {e}")
 
     # -------------------------------------------------------------- panel
 

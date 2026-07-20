@@ -94,6 +94,22 @@ Watchers skip pre-existing history at launch and only follow new activity. Overr
 
 Gemini has no permission-request hook, so the app gates its mutating tools (`run_shell_command`, `write_file`, `replace`) at `BeforeTool`: those block on the GUI; everything else passes straight through to Gemini's normal flow. Edit `geminiGatedTools` in `Sources/AIIsland/Models.swift` to change the set.
 
+## Phone / watch alerts (ntfy)
+
+Get a push on your phone — and, for free, your paired Apple Watch / Wear OS
+watch (both mirror phone notifications) — whenever a session needs input:
+
+1. Install the **ntfy** app (iOS / Android), subscribe to a private topic
+   name you invent (e.g. `ai-island-3f9k2` — anyone who guesses it can read
+   your alerts, so make it unguessable).
+2. In AI Island → Settings → "Phone / watch alerts", enter the same topic.
+   Click **Send test push** to confirm.
+
+One-way only (alert, not approve/deny — that needs the island reachable from
+the internet). Blank topic = off. Self-hostable: change the server field from
+`https://ntfy.sh` to your own ntfy instance. Works identically on macOS and
+Windows.
+
 ## Remote sessions over SSH
 
 Agents on a remote host can report to your local island — with working
