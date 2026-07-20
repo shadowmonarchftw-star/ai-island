@@ -9,6 +9,7 @@ set -u
 PORT="${ISLAND_PORT:-43117}"
 URL="http://127.0.0.1:${PORT}/event"
 LOG="$HOME/Library/Logs/AIIsland/adapter.log"
+[ "$(uname)" = "Darwin" ] || LOG="$HOME/.aiisland/adapter.log"   # Linux/remote hosts
 mkdir -p "$(dirname "$LOG")" 2>/dev/null
 
 log() { echo "$(date -u +%FT%TZ) [claude] $*" >> "$LOG"; }
@@ -20,6 +21,7 @@ log() { echo "$(date -u +%FT%TZ) [claude] $*" >> "$LOG"; }
 # authoritative (set per-shell, immune to GUI env inheritance leaks);
 # per-app vars are fallback only. Claude desktop entrypoint checked first.
 detect_origin() {
+  [ -n "${SSH_CONNECTION:-}" ] && { echo "ssh"; return; }
   case "${CLAUDE_CODE_ENTRYPOINT:-}" in claude-desktop) echo "claude-desktop"; return;; esac
   local tp; tp=$(printf '%s' "${TERM_PROGRAM:-}" | tr '[:upper:]' '[:lower:]')
   case "$tp" in

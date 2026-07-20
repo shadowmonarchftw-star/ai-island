@@ -94,6 +94,26 @@ Watchers skip pre-existing history at launch and only follow new activity. Overr
 
 Gemini has no permission-request hook, so the app gates its mutating tools (`run_shell_command`, `write_file`, `replace`) at `BeforeTool`: those block on the GUI; everything else passes straight through to Gemini's normal flow. Edit `geminiGatedTools` in `Sources/AIIsland/Models.swift` to change the set.
 
+## Remote sessions over SSH
+
+Agents on a remote host can report to your local island — with working
+Allow/Deny — via an SSH reverse tunnel:
+
+```bash
+# On the remote host (Linux fine — adapters are bash+python3+curl):
+git clone <this repo> ~/.aiisland/src && ~/.aiisland/src/scripts/install-hooks.sh
+
+# Connect with the tunnel (or add "RemoteForward 43117 127.0.0.1:43117"
+# to that host's block in ~/.ssh/config to make it automatic):
+ssh -R 43117:127.0.0.1:43117 user@host
+```
+
+Remote hooks POST to the remote's localhost:43117, the tunnel delivers them
+to your island, and your Allow/Deny travels back through the same held
+connection. Sessions show a "Remote (SSH)" badge. Without the tunnel the
+adapters fail open in <1s — remote agents behave stock. Remote adapter log:
+`~/.aiisland/adapter.log` on the remote host.
+
 ## Known limitations (by design — see the project brief)
 
 - **No jump-to-pane.** Warp has no AppleScript dictionary, CLI scripting surface, or per-pane identifiers (open upstream feature request). The button is honestly labeled "bring Warp to front" and does exactly that, nothing more.

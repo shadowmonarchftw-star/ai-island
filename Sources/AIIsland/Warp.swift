@@ -5,6 +5,11 @@ import AppKit
 /// dictionary at all), so activating the app is the honest maximum.
 enum AppActivator {
     static func activate(_ origin: SessionOrigin) {
+        // Remote sessions have no local app; front the local terminal instead.
+        if origin == .ssh {
+            activate(.warp)
+            return
+        }
         var ids = [origin.bundleID].compactMap { $0 }
         if origin == .warp {
             ids += ["dev.warp.Warp", "dev.warp.Warp-Preview"]

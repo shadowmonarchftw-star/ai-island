@@ -10,6 +10,7 @@ set -u
 PORT="${ISLAND_PORT:-43117}"
 URL="http://127.0.0.1:${PORT}/event"
 LOG="$HOME/Library/Logs/AIIsland/adapter.log"
+[ "$(uname)" = "Darwin" ] || LOG="$HOME/.aiisland/adapter.log"   # Linux/remote hosts
 mkdir -p "$(dirname "$LOG")" 2>/dev/null
 
 log() { echo "$(date -u +%FT%TZ) [cursor] $*" >> "$LOG"; }

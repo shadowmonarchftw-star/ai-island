@@ -62,6 +62,7 @@ enum SessionOrigin: String, Codable {
     case wezterm
     case jetbrains
     case claudeDesktop = "claude-desktop"
+    case ssh
 
     var bundleID: String? {
         switch self {
@@ -75,6 +76,7 @@ enum SessionOrigin: String, Codable {
         case .vscode: return "com.microsoft.VSCode"
         case .claudeDesktop: return "com.anthropic.claudefordesktop"
         case .cursor, .wezterm, .jetbrains: return nil   // activate by name
+        case .ssh: return nil   // remote session — no local app to open
         }
     }
 
@@ -92,6 +94,7 @@ enum SessionOrigin: String, Codable {
         case .wezterm: return "WezTerm"
         case .jetbrains: return "IntelliJ IDEA"
         case .claudeDesktop: return "Claude"
+        case .ssh: return "Remote (SSH)"
         }
     }
 }

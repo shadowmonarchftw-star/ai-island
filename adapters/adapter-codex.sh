@@ -11,6 +11,7 @@ set -u
 PORT="${ISLAND_PORT:-43117}"
 URL="http://127.0.0.1:${PORT}/event"
 LOG="$HOME/Library/Logs/AIIsland/adapter.log"
+[ "$(uname)" = "Darwin" ] || LOG="$HOME/.aiisland/adapter.log"   # Linux/remote hosts
 mkdir -p "$(dirname "$LOG")" 2>/dev/null
 
 log() { echo "$(date -u +%FT%TZ) [codex] $*" >> "$LOG"; }
@@ -21,6 +22,7 @@ log() { echo "$(date -u +%FT%TZ) [codex] $*" >> "$LOG"; }
 # Detect the hosting terminal/IDE from our own environment. TERM_PROGRAM is
 # authoritative; per-app vars are fallback only (GUI env inheritance leaks).
 detect_origin() {
+  [ -n "${SSH_CONNECTION:-}" ] && { echo "ssh"; return; }
   local tp; tp=$(printf '%s' "${TERM_PROGRAM:-}" | tr '[:upper:]' '[:lower:]')
   case "$tp" in
     apple_terminal) echo "terminal"; return;;
