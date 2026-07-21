@@ -1,165 +1,349 @@
 # AI Island
 
-macOS notch/menu-bar monitor for AI coding agent sessions — **Claude Code**, **Codex** (CLI + Desktop), **Gemini CLI**, **Antigravity**, **Cursor**, and **OpenCode**. One glance shows every session's status; permission requests get Allow/Deny buttons in the island so you never have to switch back to the terminal to unblock an agent.
+A notch/menu-bar (macOS) and floating-bar (Windows) monitor for AI coding
+agents. One glance shows every live session — what it's working on, which step
+of its plan it's on, and whether it's stuck waiting for you. When an agent asks
+permission, **Allow / Deny buttons appear on the island** (and optionally on
+your phone and watch), so you never have to hunt for the right terminal window.
 
-A deliberately scoped clone of "Vibe Island" — 3 agents, 1 terminal, no more.
+Everything runs locally: no server, no account, no telemetry.
+
+**Agents:** Claude Code · Codex (CLI + Desktop) · Gemini CLI · Antigravity
+(app + IDE) · Cursor · OpenCode
+
+---
+
+## Contents
+
+- [What you get](#what-you-get)
+- [Install — macOS](#install--macos)
+- [Install — Windows](#install--windows)
+- [Using it](#using-it)
+- [Phone / watch alerts (ntfy)](#phone--watch-alerts-ntfy)
+- [Remote sessions over SSH](#remote-sessions-over-ssh)
+- [How it works](#how-it-works)
+- [Per-agent wiring](#per-agent-wiring)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+
+---
+
+## What you get
+
+| | |
+|---|---|
+| **Live session board** | One card per session: folder name, session title, your last prompt, the agent's last reply, and what it's doing right now ("Running: npm test", "Editing App.tsx") |
+| **Plan progress** | `Step 2/5 · Wire the parser` for agents that publish a task list |
+| **Approve without switching** | Allow / Deny straight from the island, with an optional deny reason sent back to the agent |
+| **Answer questions** | Multiple-choice agent questions render as buttons |
+| **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars |
+| **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |
+| **Desktop-app agents** | Codex Desktop and Antigravity are watched via their session files — no setup, monitor-only |
+| **Liveness** | Sessions whose process died disappear on their own |
+
+---
+
+## Install — macOS
+
+**Requirements:** Apple Silicon, macOS 13+. Xcode Command Line Tools
+(`xcode-select --install`) — needed for the hook scripts.
+
+### Option A — one command (recommended)
+
+Builds locally, so there is **no Gatekeeper warning** and it works on Intel too:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.sh | bash
+```
+
+Clones to `~/.aiisland/src`, builds, installs to `/Applications`, wires the
+hooks, launches. Re-run the same command any time to update.
+
+If the repo is private, clone it yourself first (with your own git auth) and
+run the script from inside the checkout — it detects that and skips cloning:
+
+```bash
+gh repo clone shadowmonarchftw-star/ai-island && bash ai-island/install.sh
+```
+
+### Option B — prebuilt `AIIsland.dmg`
+
+1. Open the dmg, drag **AIIsland** to **Applications**
+2. Launch it. The app is unsigned, so macOS blocks it the first time: click
+   **Done** (*not* "Move to Trash") → **System Settings → Privacy & Security**
+   → scroll down → **Open Anyway** → confirm.
+   Terminal equivalent:
+   ```bash
+   xattr -rd com.apple.quarantine /Applications/AIIsland.app && open /Applications/AIIsland.app
+   ```
+3. Back in the mounted dmg, run **Install Hooks.command** to wire the agents.
+   *Skip this if you only use desktop apps (Codex Desktop / Antigravity) — those
+   need no setup.*
+
+### Option C — from a checkout
+
+```bash
+scripts/make-app.sh                  # builds dist/AIIsland.app
+open dist/AIIsland.app
+scripts/install-hooks.sh             # --dry-run to preview, --uninstall to remove
+scripts/make-app.sh --install-login  # optional: start at login
+```
+
+### After installing (macOS)
+
+- **Codex CLI users:** run `/hooks` inside Codex once and trust the entries.
+  (The installer already sets the `[features] hooks = true` flag Codex needs —
+  without it Codex silently ignores `hooks.json`.)
+- Approve the one-time **keychain prompt** if you want the Claude usage meter.
+  It reads your existing Claude login token, never logs it, and only talks to
+  Anthropic's own usage endpoint. Deny it and everything else still works.
+
+**Uninstall:** `scripts/install-hooks.sh --uninstall`, then delete the app.
+Configs restore from the `.bak` files the installer left beside them.
+
+---
+
+## Install — Windows
+
+**Requirements:** Python 3.9+ on `PATH`
+(`winget install Python.Python.3.12`, or the python.org installer with
+*"Add python.exe to PATH"* ticked).
+
+### Option A — one command (recommended)
+
+```powershell
+irm https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.ps1 | iex
+```
+
+Downloads to `%LOCALAPPDATA%\AIIsland`, installs the optional tray-icon
+support, wires the hooks, adds a Startup shortcut and launches. Runs from
+Python source, so **there is no SmartScreen warning**. Re-run to update.
+
+### Option B — `AIIsland-windows.zip`
+
+1. Unzip somewhere permanent, e.g. `C:\Users\you\AIIsland`
+2. Optional but recommended — system-tray icon next to the clock:
+   ```
+   pip install pystray pillow
+   ```
+3. Start it: double-click `windows\ai_island.pyw`
+4. For CLI agents (Claude Code / Codex CLI / Gemini CLI / Cursor / OpenCode):
+   ```
+   python windows\install_hooks.py
+   ```
+   *Skip step 4 if you only use desktop apps (Codex Desktop / Antigravity).*
+5. Start at login: <kbd>Win</kbd>+<kbd>R</kbd> → `shell:startup` → drop a
+   shortcut to `ai_island.pyw` in there
+
+### Upgrading an existing Windows install
+
+1. Right-click the black bar → **Quit AI Island**
+2. Replace the folder with the new zip contents
+3. **Re-run `python windows\install_hooks.py`** — required, it rewrites the
+   Claude hook commands in the PowerShell-safe form
+4. Start `windows\ai_island.pyw` again
+
+Your settings, ignored sessions and saved board live in
+`%USERPROFILE%\.aiisland`, outside the folder, so they survive upgrades.
+
+### After installing (Windows)
+
+- **Codex CLI users:** run `/hooks` inside Codex once and trust the entries.
+- A standalone `.exe` can be built on any Windows machine with
+  `pip install pyinstaller` then `windows\build-exe.bat`. It will be unsigned,
+  so SmartScreen shows *More info → Run anyway* once — the Python route above
+  avoids that entirely.
+
+**Uninstall:** `python windows\install_hooks.py --uninstall`, delete the folder
+and the Startup shortcut.
+
+---
+
+## Using it
+
+**macOS** — the island sits in/at the notch:
+
+- **Hover** it to expand the board; it tucks away when you move off
+- **Click a session row** to jump to the app that owns it (Warp sessions jump
+  to the exact pane when possible)
+- **Chevron** on a row opens that session's activity timeline
+- Row buttons: ✎ rename · 🔕 ignore permanently · ✕ remove
+- On a pending approval: **⏎ allow**, **⎋ deny**, or type a deny reason first
+- **Right-click the menu-bar icon** → Settings, Hide island, Quit
+
+**Windows** — the bar sits top-centre:
+
+- **Click the bar** to open the board, **right-click** it for Settings/Quit
+- **Click a card title** to expand its activity timeline
+- Header glyphs on each card: ✎ rename · ○ ignore · ✕ remove
+- On a pending approval: **Allow** / **Deny**, with an optional reason
+- Tray icon (if `pystray` is installed) → Show board / Settings / Quit
+
+**Both:** a session needing input turns orange, plays a sound and pops the
+board open. Settings has a **hook health** panel that tells you, per agent,
+whether the wiring is actually live.
+
+Try it without any real agents:
+
+```bash
+scripts/fake-events.sh demo    # three synthetic sessions
+scripts/fake-events.sh perm    # a blocking permission request
+scripts/fake-events.sh clear
+```
+
+---
+
+## Phone / watch alerts (ntfy)
+
+Get a push when a session needs input — and, for free, on your paired Apple
+Watch or Wear OS watch, since both mirror phone notifications. No watch app
+needed.
+
+1. Pick a **secret** topic name (anyone who knows it can read your alerts):
+   ```bash
+   python3 -c "import secrets; print('ai-island-'+secrets.token_hex(6))"
+   ```
+2. **Settings → Phone / watch alerts** → paste it into **Topic**
+3. Install the **ntfy** app on your phone → **+** → Subscribe to the *same*
+   topic
+4. Click **Send test push** — your phone should buzz
+
+Blank topic = off. Point **Server** at your own instance if you self-host.
+
+### Approving from the phone (two-way)
+
+Tick **"Allow approving from the phone"**. Alerts then carry **Allow / Deny**
+buttons; tapping one posts the decision to a private *reply topic* that the
+island polls (outbound only — no tunnel, no open port, nothing exposed). The
+agent's held request resolves exactly as if you had clicked on the desktop.
+
+Safety model:
+
+- The reply topic is random and separate from your alert topic, so a leaked
+  alert topic can't approve anything. **Anyone who learns the reply topic can
+  approve commands on your machine — treat it as a password.** Use
+  **Regenerate** if it leaks.
+- A reply is honoured only while a request with that exact id is still
+  pending; stale, replayed and forged ids are logged and ignored.
+- Off by default; turning it off stops the poller entirely.
+
+---
+
+## Remote sessions over SSH
+
+Agents on a remote host can report to your local island — with working
+Allow/Deny — through an SSH reverse tunnel.
+
+```bash
+# From your machine. Copies the adapters over SSH and wires the remote hooks;
+# the remote needs no repo access (Linux is fine — adapters are bash+python3+curl):
+scripts/setup-remote.sh user@host
+
+# Then connect with the tunnel:
+ssh -R 43117:127.0.0.1:43117 user@host
+```
+
+Make it automatic by adding this under that host in `~/.ssh/config`:
+
+```
+RemoteForward 43117 127.0.0.1:43117
+```
+
+Remote sessions show a **Remote (SSH)** badge. Without the tunnel the adapters
+fail open in under a second, so remote agents behave exactly as stock. Remote
+log: `~/.aiisland/adapter.log` on that host. From Windows, run
+`setup-remote.sh` under Git Bash or WSL (both ship in the zip).
+
+---
 
 ## How it works
 
 ```
 Claude Code ──hook──▶ adapter-claude.sh ──┐
-Codex CLI   ──hook──▶ adapter-codex.sh  ──┼─▶ POST http://127.0.0.1:43117/event
-Gemini CLI  ──hook──▶ adapter-gemini.sh ──┘        │
-                                          embedded HTTP server (in-app)
-                                                   │
-                                          menu-bar / notch panel UI
-                                                   │
-                                 decision JSON ◀── Allow / Deny click
-                                 (held HTTP response → adapter stdout → agent)
+Codex CLI   ──hook──▶ adapter-codex.sh  ──┤
+Gemini CLI  ──hook──▶ adapter-gemini.sh ──┼─▶ POST http://127.0.0.1:43117/event
+Cursor      ──hook──▶ adapter-cursor.sh ──┤          │
+OpenCode    ─plugin─▶ ai-island-opencode ─┘   embedded HTTP server (in-app)
+                                                     │
+Codex Desktop ─┐                            session board UI
+Antigravity   ─┴── session files ──watchers──▶       │
+                                     decision ◀── Allow / Deny
+                                (held HTTP response → adapter stdout → agent)
 ```
 
-Adapter scripts block on the HTTP call; the app holds the response open until you click Allow/Deny, then the adapter echoes the decision in each agent's native hook-output shape. If the app isn't running, adapters fail instantly and silently — agents fall back to their normal terminal prompts.
+Hook adapters block on the HTTP call; the app holds the response open until you
+decide, then answers in each agent's native hook format. If the app isn't
+running, adapters fail instantly and agents fall back to their normal terminal
+prompts. Set `AI_ISLAND_SKIP=1` on an agent process to keep it off the island.
 
-## Install
-
-**One command (recommended):**
-
-macOS (builds locally — no Gatekeeper warnings; needs Xcode Command Line Tools):
-```bash
-curl -fsSL https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.sh | bash
-```
-
-Windows (runs from source — no SmartScreen; needs Python 3.9+ on PATH):
-```powershell
-irm https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/main/install.ps1 | iex
-```
-
-Re-run either command to update. Uninstall instructions print at the end of each install.
-
-**From a checkout:**
-
-```bash
-# 1. Build the menu-bar app (dist/AIIsland.app)
-scripts/make-app.sh                  # add --install-login for start-at-login
-open dist/AIIsland.app
-
-# 2. Wire the hooks into the agents (backs up each config to .bak first)
-scripts/install-hooks.sh             # --dry-run to preview, --uninstall to remove
-```
-
-**Prebuilt installers:** `scripts/package-dmg.sh` produces the macOS dmg (Apple Silicon; unsigned — right-click → Open or Settings → Open Anyway once). Windows exe: run `windows/build-exe.bat` on any Windows machine with Python (`pip install pyinstaller`), ship `dist\AIIsland.exe` (unsigned — SmartScreen → More info → Run anyway once).
-
-After install, run `/hooks` inside Codex CLI once to trust the new hooks. The installer also enables Codex's hook feature flag (`[features] hooks = true` in `~/.codex/config.toml`) — without it Codex silently ignores `hooks.json`.
-
-Adapters detect their hosting terminal/IDE from the environment (`TERM_PROGRAM` first — it can't leak across apps; per-app vars as fallback): Warp, iTerm, Terminal, Ghostty, WezTerm, VS Code, Cursor, JetBrains IDEs, Claude desktop. Clicking a session row opens that exact app. Set `AI_ISLAND_SKIP=1` on an agent process to keep it off the island entirely (Open Island's `OPEN_ISLAND_SKIP_HOOKS=1` is honored too).
-
-## Using it
-
-- **Menu bar icon**: grid = idle, filled grid + count = active sessions, orange ⚠ + count = sessions waiting on you. Click to toggle the panel.
-- **Panel**: one row per session — agent glyph, status dot (gray idle / blue working / orange waiting / green done), label from `basename(cwd)`. Click a row to expand; pencil to rename (in-memory only).
-- **Permission request**: panel opens itself, plays a sound, shows tool + command preview with **Allow** (⏎) / **Deny** (⎋).
-- **Warp button**: brings Warp to the front. That is all it can do — see limitations.
-- Debug: `scripts/fake-events.sh demo|perm|gemini-gated|clear` drives the UI with synthetic events; `GET /sessions` dumps state; `POST /decide {"request_id","decision"}` resolves a pending request headlessly.
+---
 
 ## Per-agent wiring
 
-| Agent | Config touched | Hooks | GUI decision path |
-|---|---|---|---|
-| Claude Code | `~/.claude/settings.json` | SessionStart, SessionEnd, PreToolUse, PermissionRequest, Notification, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
-| Codex CLI | `~/.codex/hooks.json` | SessionStart, PreToolUse, PermissionRequest, PostToolUse, Stop, UserPromptSubmit | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
-| Gemini CLI | `~/.gemini/settings.json` | SessionStart, SessionEnd, BeforeTool (`.*`), AfterTool (`.*`), Notification, BeforeAgent, AfterAgent | `BeforeTool` → `{"decision": "allow"\|"deny"}` |
-| Cursor | `~/.cursor/hooks.json` (`version: 1`, flat entries) | beforeSubmitPrompt, beforeShellExecution, beforeMCPExecution, beforeReadFile, afterFileEdit, stop | shell/MCP → `{"continue": true, "permission": "allow"\|"deny"}` |
-| OpenCode | `~/.config/opencode/plugins/ai-island.js` (managed plugin, not hooks) | session/message/tool/permission event bus | `permission.asked` → reply via OpenCode's local `/permission/<id>/reply` |
-
-Rich card data per session: title (`SessionStart.session_title`, Claude only), "You:" line (`UserPromptSubmit` / `BeforeAgent`), reply preview (`Stop.last_assistant_message` / `AfterAgent.prompt_response`), tasks card (Claude `TodoWrite` / Codex `update_plan` tool inputs).
-
-### Monitor-only watchers (no hooks, no Allow/Deny)
-
-Two desktop surfaces have no hook API, so the app tails their session files instead — sessions appear on the board with status/prompt/reply/tasks, but approvals must happen in the app's own UI:
-
-| Surface | Watched path | Notes |
+| Agent | Config touched | GUI decision path |
 |---|---|---|
-| Codex Desktop / IDE (also CLI) | `~/.codex/sessions/**/rollout-*.jsonl` | Merges with CLI hook events on session id. Approval requests show as `waiting` with a "switch to the app" note. |
-| Antigravity + Antigravity IDE | `~/.gemini/antigravity/brain/<id>/` and `~/.gemini/antigravity-ide/brain/<id>/` (`transcript.jsonl`, `task.md`, metadata) | Both app variants, same format. Reverse-engineered, undocumented — may break on Antigravity updates; failures log to the app log. Title comes from the task summary; tasks card from `task.md` checkboxes. |
+| Claude Code | `~/.claude/settings.json` | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
+| Codex CLI | `~/.codex/hooks.json` + `[features] hooks = true` in `config.toml` | `PermissionRequest` → `hookSpecificOutput.decision.behavior` |
+| Gemini CLI | `~/.gemini/settings.json` | `BeforeTool` → `{"decision": "allow"\|"deny"}` |
+| Cursor | `~/.cursor/hooks.json` (`version: 1`) | shell/MCP → `{"continue": true, "permission": …}` |
+| OpenCode | `~/.config/opencode/plugins/ai-island.js` | replies via OpenCode's `/permission/<id>/reply` |
+| Codex Desktop | *watched:* `~/.codex/sessions/**/rollout-*.jsonl` | monitor-only |
+| Antigravity (+ IDE) | *watched:* `~/.gemini/antigravity*/brain/<id>/` | monitor-only |
 
-### Usage meters
+Gemini has no permission hook, so the app gates its mutating tools
+(`run_shell_command`, `write_file`, `replace`) at `BeforeTool`; everything else
+passes straight through. Adapters detect their host terminal/IDE from the
+environment (`TERM_PROGRAM` first) so clicking a row opens the right app.
 
-The expanded panel shows per-agent usage against plan limits:
+**Watched agents** expose no decision channel — approvals must happen in their
+own window. The island still turns the card orange and beeps: for Antigravity
+it reads the pending question/approval out of the conversation database, and
+for Codex Desktop it flags a tool call that has sat without output for 45s
+(`ISLAND_CODEX_STALL_SECS`).
 
-- **Claude**: the same OAuth usage endpoint Claude Code's `/usage` reads (5h + 7d utilization %). Token comes from the "Claude Code-credentials" keychain item — macOS shows one consent prompt on first launch; click Always Allow. No token is ever logged or displayed.
-- **Codex**: exact `used_percent` per rate-limit window, parsed from `rate_limits` in the newest rollout file. No network call. Updates when Codex runs.
-- **Antigravity**: none — quota is server-side only, no local or API source. Deliberately absent rather than guessed.
+---
 
-Watchers skip pre-existing history at launch and only follow new activity. Override roots for testing with `ISLAND_CODEX_DIR` / `ISLAND_ANTIGRAVITY_DIR`.
+## Troubleshooting
 
-Gemini has no permission-request hook, so the app gates its mutating tools (`run_shell_command`, `write_file`, `replace`) at `BeforeTool`: those block on the GUI; everything else passes straight through to Gemini's normal flow. Edit `geminiGatedTools` in `Sources/AIIsland/Models.swift` to change the set.
+| Symptom | Check |
+|---|---|
+| No sessions appear | Settings → **Hook health**. Then `~/Library/Logs/AIIsland/adapter.log` (macOS) or `%USERPROFILE%\.aiisland\adapter.log` (Windows) |
+| Codex CLI hooks do nothing | Run `/hooks` in Codex and trust them; confirm `[features] hooks = true` in `~/.codex/config.toml` |
+| Phone gets nothing | Topic mismatch is the usual cause (case-sensitive). App log shows `ntfy push HTTP 200` when the send succeeded — then it's phone-side |
+| Alerts arrive without buttons | "Allow approving from the phone" is off |
+| Board state / debugging | `curl http://127.0.0.1:43117/sessions` |
+| Windows: no tray icon | `pip install pystray pillow`, restart. Settings is still on the panel's ⚙ button |
 
-## Phone / watch alerts (ntfy)
-
-Get a push on your phone — and, for free, your paired Apple Watch / Wear OS
-watch (both mirror phone notifications) — whenever a session needs input:
-
-1. Install the **ntfy** app (iOS / Android), subscribe to a private topic
-   name you invent (e.g. `ai-island-3f9k2` — anyone who guesses it can read
-   your alerts, so make it unguessable).
-2. In AI Island → Settings → "Phone / watch alerts", enter the same topic.
-   Click **Send test push** to confirm.
-
-Blank topic = off. Self-hostable: point the server field at your own ntfy
-instance. Works identically on macOS and Windows.
-
-### Approving from the phone (two-way)
-
-Turn on **"Allow approving from the phone"** in the same Settings section. The
-alert then carries **Allow / Deny** buttons; tapping one posts the decision to
-a private *reply topic*, which the island polls (outbound only — no tunnel, no
-open port, nothing exposed). The agent's held request resolves exactly as if
-you had clicked in the panel.
-
-Safety model:
-
-- The reply topic is randomly generated and separate from your alert topic, so
-  a leaked alert topic can't be used to approve anything. **Anyone who learns
-  the reply topic can approve commands on your machine — treat it as a
-  password**, and use "Regenerate" if it leaks.
-- A reply is honoured only while a request with that exact id is still
-  pending; stale, replayed, or forged ids are logged and ignored.
-- Off by default; disabling it stops the poller entirely.
-
-## Remote sessions over SSH
-
-Agents on a remote host can report to your local island — with working
-Allow/Deny — via an SSH reverse tunnel:
+Run the full regression suite (macOS) any time — it boots a sandboxed instance
+on its own port and asserts 27 behaviours end to end:
 
 ```bash
-# One command from your machine — copies the adapters over SSH and wires the
-# remote hooks. No repo access needed on the remote (Linux fine — adapters
-# are bash+python3+curl):
-scripts/setup-remote.sh user@host
-
-# Connect with the tunnel (or add "RemoteForward 43117 127.0.0.1:43117"
-# to that host's block in ~/.ssh/config to make it automatic):
-ssh -R 43117:127.0.0.1:43117 user@host
+scripts/smoke-test.sh
 ```
 
-Remote hooks POST to the remote's localhost:43117, the tunnel delivers them
-to your island, and your Allow/Deny travels back through the same held
-connection. Sessions show a "Remote (SSH)" badge. Without the tunnel the
-adapters fail open in <1s — remote agents behave stock. Remote adapter log:
-`~/.aiisland/adapter.log` on the remote host.
+---
 
-## Known limitations (by design — see the project brief)
+## Known limitations
 
-- **No jump-to-pane.** Warp has no AppleScript dictionary, CLI scripting surface, or per-pane identifiers (open upstream feature request). The button is honestly labeled "bring Warp to front" and does exactly that, nothing more.
-- **Only these 3 agents, only Warp.** The 23 other agents / other terminals of the original are intentionally out of scope.
-- **No persistence** — sessions vanish when the app quits. Renames are in-memory.
-- **No plan-review rendering, sound packs, SSH monitoring, or quota tracking.** The usage-quota bar from the original (5h/7d percentages) needs token accounting outside hook data — deliberately not built.
-- **Hook contracts drift.** Adapters fail loud: unparseable payloads are logged to `~/Library/Logs/AIIsland/adapter.log` (app log: `~/Library/Logs/AIIsland/app.log`) and the agent continues with its normal prompt. If approvals stop appearing in the panel, check that log first, then re-verify the agent's current hook schema.
-- **Codex auto-review filter**: the spec anticipated an `approval_route` field to filter auto-approved requests; current Codex docs expose no such field, and `PermissionRequest` only fires when Codex would genuinely prompt. If a future Codex version reintroduces false positives, filter them in `adapters/adapter-codex.sh`.
-- **User notifications** (banner) only work when running from `dist/AIIsland.app` (needs a bundle id); the bare `swift run` binary plays sounds only.
+- **Watched agents can't be approved from the island** — Codex Desktop and
+  Antigravity accept input only in their own windows. The island tells you
+  they're waiting; the click still happens there.
+- **GitHub Copilot is not supported** — no hooks API.
+- **Warp pane jumping** reads Warp's internal SQLite and drives its menu via
+  the Accessibility API. Unsupported by Warp, so it may break on their
+  updates; it degrades to plain app activation.
+- **The Antigravity integration is reverse-engineered** from undocumented
+  files; an Antigravity update can break it. It fails quiet, never wrong.
+- **Both apps are unsigned.** Proper signing needs a paid Apple Developer ID
+  (macOS) or a code-signing certificate (Windows).
+- **Windows uses tkinter**, so it's close to but not pixel-identical with the
+  SwiftUI island — no translucency or spring animations.
+- Hook contracts change between agent versions. Adapters fail loud into their
+  log rather than dropping events silently.
 
-## Hook schema sources (verified 2026-07-18)
+## Hook schema sources
 
-- Claude Code: https://code.claude.com/docs/en/hooks
-- Codex CLI: https://developers.openai.com/codex/hooks
-- Gemini CLI: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md
+Verified against the live docs on 2026-07-18:
+[Claude Code](https://code.claude.com/docs/en/hooks) ·
+[Codex](https://developers.openai.com/codex/hooks) ·
+[Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md)
