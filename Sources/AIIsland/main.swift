@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var antigravityWatcher: AntigravityWatcher!
     private var ntfyReplies: NtfyReplyWatcher!
     private var pet: PetController?
+    private var touchBar: TouchBarController?
     private var server: HTTPServer!
     private var panel: PanelController?
     private var notifier: Notifier!
@@ -59,13 +60,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             pet = PetController(store: store)
             pet?.applyPreference()
+            touchBar = TouchBarController(store: store)
+            touchBar?.applyPreference()
             store.onWaiting = { [weak self] session in
                 self?.notifier.sessionNeedsInput(session)
                 self?.panel?.expandForAttention()
                 self?.pet?.alert()
+                self?.touchBar?.alert()
             }
             store.onChange = { [weak self] in
                 self?.refreshStatusItem()
+                self?.touchBar?.refresh()
                 if self?.panel?.isVisible == true { self?.panel?.layout() }
             }
             // Rows added/removed/renamed via @Published — keep panel sized.
@@ -114,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.pet?.resetPosition()
             }
             self?.pet?.applyPreference()
+            self?.touchBar?.applyPreference()
         }
         refreshStatusItem()
         panel?.show()   // island is persistent — visible from launch

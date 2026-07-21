@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("centerLabel") private var centerLabel = true
     @AppStorage("hideIsland") private var hideIsland = false
     @AppStorage("showPet") private var showPet = false
+    @AppStorage("showTouchBar") private var showTouchBar = false
     @AppStorage("ntfyTopic") private var ntfyTopic = ""
     @AppStorage("ntfyServer") private var ntfyServer = "https://ntfy.sh"
     @AppStorage("ntfyReplies") private var ntfyReplies = false
@@ -42,6 +43,12 @@ struct SettingsView: View {
                     .onChange(of: showPet) { _ in
                         NotificationCenter.default.post(name: .init("petPreferenceChanged"), object: nil)
                     }
+                if TouchBarController.isSupported {
+                    Toggle("Show in Touch Bar (Control Strip)", isOn: $showTouchBar)
+                        .onChange(of: showTouchBar) { _ in
+                            NotificationCenter.default.post(name: .init("petPreferenceChanged"), object: nil)
+                        }
+                }
                 if showPet {
                     Button("Reset pet position") {
                         NotificationCenter.default.post(name: .init("petPreferenceChanged"),

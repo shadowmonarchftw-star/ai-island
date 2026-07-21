@@ -37,6 +37,7 @@ Everything runs locally: no server, no account, no telemetry.
 | **Approve without switching** | Allow / Deny straight from the island, with an optional deny reason sent back to the agent |
 | **Answer questions** | Multiple-choice agent questions render as buttons |
 | **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars |
+| **Touch Bar** | On Touch Bar Macs, a Control Strip item that expands to Allow/Deny — approve without leaving the keyboard |
 | **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
 | **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |
 | **Desktop-app agents** | Codex Desktop and Antigravity are watched via their session files — no setup, monitor-only |
@@ -179,6 +180,19 @@ and the Startup shortcut.
 - Header glyphs on each card: ✎ rename · ○ ignore · ✕ remove
 - On a pending approval: **Allow** / **Deny**, with an optional reason
 - Tray icon (if `pystray` is installed) → Show board / Settings / Quit
+
+### Touch Bar (optional, macOS with a Touch Bar)
+
+On Touch Bar MacBooks, enable **Settings → Surfaces → Show in Touch Bar**. A
+small item sits in the Control Strip — `✳ 3` while sessions run, `⚠ 1` when one
+needs you — and tapping it expands to the waiting session with **Allow / Deny**
+right on the bar, so you can approve without your hands leaving the keyboard.
+
+The toggle only appears on machines where it can actually work. It relies on
+private Control Strip APIs (the same ones Pock and BetterTouchTool use), so an
+Apple change could disable it; it degrades to simply not showing, never a
+crash. Apple has discontinued Touch Bar hardware, so this benefits 2016–2022
+MacBook Pros only.
 
 ### Floating pet (optional, both platforms)
 
