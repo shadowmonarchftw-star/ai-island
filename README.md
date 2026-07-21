@@ -37,6 +37,7 @@ Everything runs locally: no server, no account, no telemetry.
 | **Approve without switching** | Allow / Deny straight from the island, with an optional deny reason sent back to the agent |
 | **Answer questions** | Multiple-choice agent questions render as buttons |
 | **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars |
+| **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
 | **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |
 | **Desktop-app agents** | Codex Desktop and Antigravity are watched via their session files — no setup, monitor-only |
 | **Liveness** | Sessions whose process died disappear on their own |
@@ -178,6 +179,19 @@ and the Startup shortcut.
 - Header glyphs on each card: ✎ rename · ○ ignore · ✕ remove
 - On a pending approval: **Allow** / **Deny**, with an optional reason
 - Tray icon (if `pystray` is installed) → Show board / Settings / Quit
+
+### Floating pet (optional, both platforms)
+
+Prefer a small companion to a bar? Enable **Settings → Surfaces → Show
+floating pet**: a draggable sprite you can park anywhere on screen. It shows
+the session that matters most — green while working, orange with a count badge
+when something needs you — and clicking it opens a compact card with just that
+session, including Allow/Deny.
+
+The pet and the island are **independent**: run either, both, or neither
+(the menu-bar/tray icon is always there as a fallback). So one person can live
+in the notch and another can use only the pet. Its position is remembered;
+"Reset pet position" puts it back if it ends up off-screen.
 
 **Both:** a session needing input turns orange, plays a sound and pops the
 board open. Settings has a **hook health** panel that tells you, per agent,

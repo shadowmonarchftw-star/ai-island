@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage("muted") private var muted = false
     @AppStorage("centerLabel") private var centerLabel = true
     @AppStorage("hideIsland") private var hideIsland = false
+    @AppStorage("showPet") private var showPet = false
     @AppStorage("ntfyTopic") private var ntfyTopic = ""
     @AppStorage("ntfyServer") private var ntfyServer = "https://ntfy.sh"
     @AppStorage("ntfyReplies") private var ntfyReplies = false
@@ -33,10 +34,25 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("Island") {
+            Section("Surfaces") {
+                Text("The island and the pet are independent — run either, both, or neither. The menu-bar icon is always there as a fallback.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                Toggle("Show island (notch / top bar)", isOn: $hideIsland.inverted)
+                Toggle("Show floating pet (drag anywhere, click for details)", isOn: $showPet)
+                    .onChange(of: showPet) { _ in
+                        NotificationCenter.default.post(name: .init("petPreferenceChanged"), object: nil)
+                    }
+                if showPet {
+                    Button("Reset pet position") {
+                        NotificationCenter.default.post(name: .init("petPreferenceChanged"),
+                                                        object: nil, userInfo: ["reset": true])
+                    }
+                }
+            }
+
+            Section("Alerts & display") {
                 Toggle("Play sound when a session needs input", isOn: $muted.inverted)
                 Toggle("Show activity label in the bar center (non-notch area)", isOn: $centerLabel)
-                Toggle("Hide island (menu-bar icon only)", isOn: $hideIsland)
             }
 
             Section("Phone / watch alerts (ntfy)") {

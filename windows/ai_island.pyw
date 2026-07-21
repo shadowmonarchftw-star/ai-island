@@ -9,6 +9,7 @@ import time
 import tkinter as tk
 
 import ui_kit as kit
+from pet import Pet
 
 from ai_island_core import (
     AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread,
@@ -65,6 +66,7 @@ class App:
 
         self.panel = None
         self.pinned = False
+        self.pet = Pet(self)
 
         start_server(self.store)
         CodexWatcher(self.store).start()
@@ -73,6 +75,8 @@ class App:
         NtfyReplyThread(self.store, lambda: self.config).start()
         threading.Thread(target=self.usage_loop, daemon=True).start()
         self.start_tray()
+        self.pet.apply_preference()
+        self.apply_bar_preference()
         self.tick()
 
     # ------------------------------------------------------------ tray
@@ -97,6 +101,7 @@ class App:
         menu = pystray.Menu(
             pystray.MenuItem("Show board", ui(self.show_panel), default=True),
             pystray.MenuItem("Settings", ui(self.show_settings)),
+            pystray.MenuItem("Toggle pet", ui(self.toggle_pet)),
             pystray.MenuItem("Quit AI Island", ui(self.root.destroy)),
         )
         icon = pystray.Icon("ai-island", img, "AI Island", menu)
@@ -128,6 +133,36 @@ class App:
         tk.Checkbutton(frame, text="Mute needs-input sound", variable=muted_var,
                        command=toggle_mute, bg=BG, fg=FG2, selectcolor=CARD,
                        activebackground=BG, font=("Segoe UI", 9)).pack(anchor="w")
+
+        # Surfaces — bar and pet are independent; run either, both or neither.
+        tk.Label(frame, text="Surfaces", bg=BG, fg=FG,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 2))
+        tk.Label(frame, text="Bar and pet are independent. The tray icon stays as a fallback.",
+                 bg=BG, fg=FG3, font=("Segoe UI", 8), wraplength=420,
+                 justify="left").pack(anchor="w")
+        bar_var = tk.BooleanVar(value=not self.config.get("hide_bar", False))
+        pet_var = tk.BooleanVar(value=self.config.get("show_pet", False))
+
+        def toggle_bar():
+            self.config["hide_bar"] = not bar_var.get()
+            save_config(self.config)
+            self.apply_bar_preference()
+
+        def toggle_pet_setting():
+            self.config["show_pet"] = pet_var.get()
+            save_config(self.config)
+            self.pet.apply_preference()
+
+        tk.Checkbutton(frame, text="Show bar (top of screen)", variable=bar_var,
+                       command=toggle_bar, bg=BG, fg=FG2, selectcolor=CARD,
+                       activebackground=BG, font=("Segoe UI", 9)).pack(anchor="w")
+        tk.Checkbutton(frame, text="Show floating pet (drag anywhere, click for details)",
+                       variable=pet_var, command=toggle_pet_setting, bg=BG, fg=FG2,
+                       selectcolor=CARD, activebackground=BG,
+                       font=("Segoe UI", 9)).pack(anchor="w")
+        tk.Button(frame, text="Reset pet position", command=self.pet.reset_position,
+                  bg=CARD, fg=FG, relief="flat", font=("Segoe UI", 8),
+                  padx=8).pack(anchor="w", pady=(2, 0))
 
         # Phone / watch alerts via ntfy
         tk.Label(frame, text="Phone / watch alerts (ntfy)", bg=BG, fg=FG,
@@ -235,6 +270,13 @@ class App:
 
     # ---------------------------------------------------------------- bar
 
+    def apply_bar_preference(self):
+        """The bar and the pet are independent surfaces — either can run alone."""
+        if self.config.get("hide_bar"):
+            self.root.withdraw()
+        else:
+            self.root.deiconify()
+
     def place_bar(self):
         self.root.update_idletasks()
         w = self.root.winfo_reqwidth()
@@ -293,13 +335,16 @@ class App:
             self.store.changed.clear()
             if self.panel:
                 self.render_panel()
+            self.pet.refresh_popover()
         self.root.after(450, self.tick)
 
     def on_waiting(self, session):
         if not self.config.get("muted"):
             beep()
         self.push_ntfy(session)
-        self.root.after(0, self.show_panel)
+        self.root.after(0, self.pet.alert)
+        if not self.config.get("hide_bar"):
+            self.root.after(0, self.show_panel)
 
     def push_ntfy(self, session):
         topic = (self.config.get("ntfy_topic") or "").strip()
@@ -566,9 +611,16 @@ class App:
         m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG)
         m.add_command(label="Show board", command=self.show_panel)
         m.add_command(label="Settings", command=self.show_settings)
+        m.add_command(label=("Hide pet" if self.config.get("show_pet") else "Show pet"),
+                      command=self.toggle_pet)
         m.add_separator()
         m.add_command(label="Quit AI Island", command=self.root.destroy)
         m.tk_popup(event.x_root, event.y_root)
+
+    def toggle_pet(self):
+        self.config["show_pet"] = not self.config.get("show_pet")
+        save_config(self.config)
+        self.pet.apply_preference()
 
     def toggle_expand(self, key):
         if key in self.expanded:

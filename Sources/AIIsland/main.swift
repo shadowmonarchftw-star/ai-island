@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var codexWatcher: CodexWatcher!
     private var antigravityWatcher: AntigravityWatcher!
     private var ntfyReplies: NtfyReplyWatcher!
+    private var pet: PetController?
     private var server: HTTPServer!
     private var panel: PanelController?
     private var notifier: Notifier!
@@ -56,9 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NotchRootView.hoverSink = { [weak self] inside in
                 self?.panel?.hoverChanged(inside)
             }
+            pet = PetController(store: store)
+            pet?.applyPreference()
             store.onWaiting = { [weak self] session in
                 self?.notifier.sessionNeedsInput(session)
                 self?.panel?.expandForAttention()
+                self?.pet?.alert()
             }
             store.onChange = { [weak self] in
                 self?.refreshStatusItem()
@@ -103,6 +107,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             self?.panel?.applyHiddenPreference()
         }
+        NotificationCenter.default.addObserver(
+            forName: .init("petPreferenceChanged"), object: nil, queue: .main
+        ) { [weak self] note in
+            if note.userInfo?["reset"] as? Bool == true {
+                self?.pet?.resetPosition()
+            }
+            self?.pet?.applyPreference()
+        }
         refreshStatusItem()
         panel?.show()   // island is persistent — visible from launch
     }
@@ -121,6 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Toggle Island", action: #selector(menuToggle), keyEquivalent: "")
         menu.addItem(withTitle: PanelController.islandHidden ? "Show Island (leave hidden mode)" : "Hide Island (menu-bar only)",
                      action: #selector(menuHide), keyEquivalent: "")
+        menu.addItem(withTitle: PetController.enabled ? "Hide floating pet" : "Show floating pet",
+                     action: #selector(menuPet), keyEquivalent: "")
         menu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AI Island", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -134,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuHide() {
         PanelController.islandHidden.toggle()
         panel?.applyHiddenPreference()
+    }
+    @objc private func menuPet() {
+        UserDefaults.standard.set(!PetController.enabled, forKey: "showPet")
+        pet?.applyPreference()
     }
     @objc private func menuSettings() { settingsController.show() }
 
