@@ -8,6 +8,8 @@ import threading
 import time
 import tkinter as tk
 
+import ui_kit as kit
+
 from ai_island_core import (
     AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread,
     NtfyReplyThread, Store, fetch_usage, hook_health, load_config, log,
@@ -45,15 +47,20 @@ class App:
         self.settings_win = None
         self.expanded = set()   # session keys with history shown
 
+        # The bar is a Canvas so it can carry the same rounded "notch"
+        # silhouette and pixel sprites as the macOS island.
         self.root = tk.Tk()
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.configure(bg="black")
-        self.bar = tk.Label(self.root, text="", bg="black", fg=FG2,
-                            font=("Segoe UI", 9, "bold"), padx=14, pady=3)
+        self.bar_w, self.bar_h = 232, 30
+        self.bar = tk.Canvas(self.root, width=self.bar_w, height=self.bar_h,
+                             bg="black", highlightthickness=0, bd=0)
         self.bar.pack()
         self.bar.bind("<Button-1>", lambda e: self.toggle_panel())
         self.bar.bind("<Button-3>", self.bar_menu)   # right-click: quit lives here
+        self._bar_sig = None
+        self._bar_frame = 0
         self.place_bar()
 
         self.panel = None
@@ -234,21 +241,59 @@ class App:
         x = (self.root.winfo_screenwidth() - w) // 2
         self.root.geometry(f"+{x}+0")
 
+    def draw_bar(self, snap):
+        """Notch-style bar: rounded bottom, mini sprites left, count right."""
+        c, w, h = self.bar, self.bar_w, self.bar_h
+        c.delete("all")
+        kit.round_rect(c, 0, -14, w, h, r=13, fill="black", outline="")
+        waiting = sum(1 for s in snap if s["status"] == "waiting")
+
+        x = 12
+        for s in snap[:3]:
+            grid = kit.sprite_pattern(s["id"], self._bar_frame if s["status"] in
+                                      ("working", "waiting") else 0)
+            col = (ORANGE if s["status"] == "waiting"
+                   else "#6f7378" if s["status"] == "idle" else GREEN)
+            cell = 2
+            top = (h - 5 * cell) // 2
+            for r in range(5):
+                for xx in range(7):
+                    if grid[r][xx]:
+                        c.create_rectangle(x + xx * cell, top + r * cell,
+                                           x + xx * cell + cell - 1,
+                                           top + r * cell + cell - 1,
+                                           fill=col, outline="")
+            x += 7 * cell + 6
+        if not snap:
+            c.create_text(16, h / 2, text="*", fill="#5b5f66",
+                          anchor="w", font=kit.font(10, "bold"))
+
+        if waiting:
+            c.create_oval(w - 30, h / 2 - 4, w - 22, h / 2 + 4,
+                          fill=ORANGE, outline="")
+            c.create_text(w - 16, h / 2, text=str(waiting), fill=ORANGE,
+                          font=kit.font(9, "bold"))
+        elif snap:
+            c.create_oval(w - 30, h / 2 - 3, w - 24, h / 2 + 3,
+                          fill=GREEN, outline="")
+            c.create_text(w - 16, h / 2, text=str(len(snap)), fill="#c0c4ca",
+                          font=kit.font(9, "bold"))
+
     def tick(self):
         snap = self.store.snapshot()
-        waiting = sum(1 for s in snap if s["status"] == "waiting")
-        if waiting:
-            self.bar.config(text=f"⚠ {waiting} waiting — click", fg=ORANGE)
-        elif snap:
-            self.bar.config(text=f"✳ {len(snap)} active", fg=GREEN)
-        else:
-            self.bar.config(text="✳ AI Island", fg=FG3)
-        self.place_bar()
+        self._bar_frame ^= 1
+        # Redraw only when something actually changed, or while animating.
+        sig = tuple((s["id"], s["status"]) for s in snap)
+        animating = any(s["status"] in ("working", "waiting") for s in snap)
+        if sig != self._bar_sig or animating:
+            self._bar_sig = sig
+            self.draw_bar(snap)
+            self.place_bar()
         if self.store.changed.is_set():
             self.store.changed.clear()
             if self.panel:
                 self.render_panel()
-        self.root.after(500, self.tick)
+        self.root.after(450, self.tick)
 
     def on_waiting(self, session):
         if not self.config.get("muted"):
@@ -328,25 +373,32 @@ class App:
             w.destroy()
 
         head = tk.Frame(self.frame, bg=BG)
-        head.pack(fill="x", pady=(0, 6))
+        head.pack(fill="x", pady=(0, 8))
+        mark = tk.Canvas(head, width=22, height=22, bg=BG, highlightthickness=0)
+        kit.round_rect(mark, 0, 0, 21, 21, r=6, fill=ORANGE, outline="")
+        mark.create_text(11, 11, text="*", fill=FG, font=kit.font(12, "bold"))
+        mark.pack(side="left", padx=(0, 7))
         tk.Label(head, text="AI Island", bg=BG, fg=FG,
-                 font=("Segoe UI", 10, "bold")).pack(side="left")
-        parts = []
-        for agent, wins in self.usage.items():
-            txt = " ".join(f"{lbl} {int(round(pct))}%" for lbl, pct in wins)
-            parts.append(f"{AGENT_NAMES[agent]}: {txt}")
-        if parts:
-            tk.Label(head, text="   ".join(parts), bg=BG, fg=FG3,
-                     font=("Segoe UI", 8)).pack(side="left", padx=10)
-        tk.Button(head, text="✕", command=self.hide_panel, bg=BG, fg=FG3,
-                  relief="flat", font=("Segoe UI", 9)).pack(side="right")
-        tk.Button(head, text="⚙", command=self.show_settings, bg=BG, fg=FG3,
-                  relief="flat", font=("Segoe UI", 9)).pack(side="right")
-
+                 font=kit.font(11, "bold")).pack(side="left")
         snap = self.store.snapshot()
+        if snap:
+            tk.Label(head, text=f"{len(snap)} active", bg=BG, fg=FG2,
+                     font=kit.font(9, "bold")).pack(side="left", padx=(8, 0))
+        waiting = sum(1 for s in snap if s["status"] == "waiting")
+        if waiting:
+            pill = kit.Badge(head, f"{waiting} waiting", "#4a3418", bg=BG)
+            pill.pack(side="left", padx=6)
+        kit.FlatButton(head, "\u2715", self.hide_panel, bg=BG, fg=FG3,
+                       padx=6, pady=2, weight="normal").pack(side="right")
+        kit.FlatButton(head, "\u2699", self.show_settings, bg=BG, fg=FG3,
+                       padx=6, pady=2, weight="normal").pack(side="right")
+
+        if self.usage:
+            self.render_usage()
+
         if not snap:
             tk.Label(self.frame, text="No active agent sessions", bg=BG, fg=FG3,
-                     font=("Segoe UI", 9), pady=12).pack()
+                     font=kit.font(9), pady=16).pack()
         for s in snap:
             self.render_card(s)
 
@@ -356,115 +408,159 @@ class App:
         bar_h = self.root.winfo_height()
         self.panel.geometry(f"+{x}+{bar_h + 4}")
 
+    def render_usage(self):
+        strip = tk.Frame(self.frame, bg=BG)
+        strip.pack(fill="x", pady=(0, 8))
+        for agent, wins in self.usage.items():
+            kit.Badge(strip, AGENT_NAMES.get(agent, agent),
+                      kit.BADGE.get(agent, "#555"), bg=BG).pack(side="left", padx=(0, 6))
+            for lbl, pct in wins:
+                tk.Label(strip, text=lbl, bg=BG, fg=FG3,
+                         font=kit.font(8)).pack(side="left")
+                kit.UsageBar(strip, pct, bg=BG).pack(side="left", padx=3)
+                col = RED if pct >= 85 else (ORANGE if pct >= 60 else GREEN)
+                tk.Label(strip, text=f"{int(round(pct))}%", bg=BG, fg=col,
+                         font=kit.font(9, "bold")).pack(side="left", padx=(0, 10))
+
     def render_card(self, s):
         key = s["id"]
-        card = tk.Frame(self.frame, bg=CARD, padx=8, pady=6)
+        waiting = s["status"] == "waiting"
+        card = kit.Card(self.frame, waiting=waiting)
         card.pack(fill="x", pady=3)
-        top = tk.Frame(card, bg=CARD)
+        inner = card.body
+        cbg = kit.WAIT_BG if waiting else CARD
+
+        top = tk.Frame(inner, bg=cbg)
         top.pack(fill="x")
-        title = s["label"] + (f" · {s['title']}" if s.get("title") else "")
-        title_lbl = tk.Label(top, text=title[:70], bg=CARD, fg=FG,
-                             font=("Segoe UI", 9, "bold"), cursor="hand2")
-        title_lbl.pack(side="left")
-        title_lbl.bind("<Button-1>", lambda e, k=key: self.toggle_expand(k))
+        kit.Sprite(top, key, s["status"], cell=4, bg=cbg).pack(side="left", padx=(0, 9))
 
-        def small_btn(text, cmd, tip_color=FG3):
-            tk.Button(top, text=text, command=cmd, bg=CARD, fg=tip_color,
-                      relief="flat", font=("Segoe UI", 8), padx=2).pack(side="right")
+        titles = tk.Frame(top, bg=cbg)
+        titles.pack(side="left", fill="x", expand=True)
+        title = s["label"] + (f" \u00b7 {s['title']}" if s.get("title") else "")
+        tl = tk.Label(titles, text=title[:60], bg=cbg, fg=FG, anchor="w",
+                      font=kit.font(10, "bold"), cursor="hand2")
+        tl.pack(fill="x")
+        tl.bind("<Button-1>", lambda e, k=key: self.toggle_expand(k))
 
-        small_btn("✕", lambda k=key: self.store.remove(k))
-        small_btn("🔕", lambda k=key: self.store.ignore(k))
-        small_btn("✎", lambda k=key, lbl=s["label"]: self.rename_session(k, lbl))
-        tk.Label(top, text="●", bg=CARD, fg=STATUS_COLOR.get(s["status"], FG3),
-                 font=("Segoe UI", 9)).pack(side="right")
-        tk.Label(top, text=AGENT_NAMES.get(s["agent"], s["agent"]), bg=BADGE.get(s["agent"], "#555"),
-                 fg=FG, font=("Segoe UI", 7, "bold"), padx=6, pady=1).pack(side="right", padx=4)
+        right = tk.Frame(top, bg=cbg)
+        right.pack(side="right")
+        kit.StatusDot(right, s["status"], bg=cbg).pack(side="right", padx=(6, 0))
+        kit.Badge(right, AGENT_NAMES.get(s["agent"], s["agent"]),
+                  kit.BADGE.get(s["agent"], "#555"), bg=cbg).pack(side="right")
+        # Compact, dim row actions — kept out of the card body so every card
+        # stays two or three lines tall like the macOS one.
+        for glyph, tip, cmd in (
+                ("\u2715", "remove", lambda k=key: self.store.remove(k)),
+                ("\u25CB", "mute", lambda k=key: self.store.ignore(k)),
+                ("\u270e", "rename", lambda k=key, l=s["label"]: self.rename_session(k, l))):
+            kit.FlatButton(right, glyph, cmd, bg=cbg, fg="#5b5f66", padx=4,
+                           pady=0, size=9, weight="normal").pack(side="right")
 
         if s.get("user_prompt"):
-            tk.Label(card, text=("You: " + s["user_prompt"])[:90], bg=CARD, fg=FG2,
-                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
-        if s.get("activity") and s["status"] in ("working", "waiting"):
-            color = ORANGE if s["status"] == "waiting" else GREEN
-            tk.Label(card, text=s["activity"][:90], bg=CARD, fg=color,
-                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
-        elif s.get("assistant_reply"):
-            tk.Label(card, text=s["assistant_reply"][:90], bg=CARD, fg=FG3,
-                     font=("Segoe UI", 8), anchor="w").pack(fill="x")
+            row = tk.Frame(inner, bg=cbg)
+            row.pack(fill="x", pady=(3, 0))
+            tk.Label(row, text="You:", bg=cbg, fg=FG2,
+                     font=kit.font(9, "bold")).pack(side="left")
+            tk.Label(row, text=s["user_prompt"][:78], bg=cbg, fg=FG2, anchor="w",
+                     font=kit.font(9)).pack(side="left", fill="x", expand=True)
 
         tasks = s.get("tasks") or []
+        prog = [t for t in tasks if t["status"] == "in_progress"]
+        done = sum(1 for t in tasks if t["status"] == "done")
+        if s.get("activity") and s["status"] in ("working", "waiting"):
+            col = ORANGE if waiting else GREEN
+            tk.Label(inner, text=s["activity"][:80], bg=cbg, fg=col, anchor="w",
+                     font=kit.font(9, "bold")).pack(fill="x", pady=(2, 0))
+        elif s.get("assistant_reply"):
+            tk.Label(inner, text=s["assistant_reply"][:80], bg=cbg, fg=FG3,
+                     anchor="w", font=kit.font(9)).pack(fill="x", pady=(2, 0))
+
         if tasks:
-            done = sum(1 for t in tasks if t["status"] == "done")
-            prog = [t for t in tasks if t["status"] == "in_progress"]
             if prog and s["status"] == "working":
-                tk.Label(card, text=f"Step {done + 1}/{len(tasks)} · {prog[0]['subject']}"[:90],
-                         bg=CARD, fg=GREEN, font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
-            tk.Label(card, text=f"Tasks: {done} done, {len(prog)} in progress, "
-                                f"{len(tasks) - done - len(prog)} open",
-                     bg=CARD, fg=FG3, font=("Segoe UI", 8), anchor="w").pack(fill="x")
+                tk.Label(inner, text=f"Step {done + 1}/{len(tasks)} \u00b7 {prog[0]['subject']}"[:78],
+                         bg=cbg, fg=GREEN, anchor="w",
+                         font=kit.font(9, "bold")).pack(fill="x")
+            tk.Label(inner, text=f"{done} done \u00b7 {len(prog)} in progress \u00b7 "
+                                 f"{len(tasks) - done - len(prog)} open",
+                     bg=cbg, fg=FG3, anchor="w", font=kit.font(8)).pack(fill="x")
 
         if key in self.expanded:
-            hist = s.get("history") or []
-            box = tk.Frame(card, bg="#101114", padx=6, pady=4)
-            box.pack(fill="x", pady=(4, 0))
-            icons = {"prompt": "›", "reply": "✳", "tool": "⚙", "error": "!"}
-            for item in hist[-8:]:
+            box = tk.Frame(inner, bg="#101114")
+            box.pack(fill="x", pady=(6, 0), ipady=4, ipadx=6)
+            icons = {"prompt": "\u203a", "reply": "*", "tool": "\u00b7", "error": "!"}
+            dot = "\u00b7"
+            for item in (s.get("history") or [])[-8:]:
                 t = time.strftime("%H:%M", time.localtime(item.get("time", 0)))
-                tk.Label(box, text=f"{t} {icons.get(item['kind'], '·')} {item['text'][:100]}",
-                         bg="#101114", fg=FG3, font=("Consolas", 8), anchor="w",
-                         justify="left").pack(fill="x")
-            tk.Label(box, text=s.get("cwd") or "", bg="#101114", fg=FG3,
-                     font=("Consolas", 7), anchor="w").pack(fill="x")
+                icon = icons.get(item["kind"], dot)
+                tk.Label(box, text=f"{t} {icon} {item['text'][:88]}",
+                         bg="#101114", fg=FG3, anchor="w", justify="left",
+                         font=kit.mono(8)).pack(fill="x")
+            tk.Label(box, text=s.get("cwd") or "", bg="#101114", fg="#5b5f66",
+                     anchor="w", font=kit.mono(7)).pack(fill="x")
 
         p = s.get("pending")
         if p:
-            box = tk.Frame(card, bg="#26211a", padx=6, pady=5)
-            box.pack(fill="x", pady=(4, 0))
-            rid = p["request_id"]
-            options = p.get("options") or []
-            if options:
-                # Question card: options as buttons; answer rides the reason.
-                tk.Label(box, text=f"❓ {p['summary'] or 'The agent has a question'}",
-                         bg="#26211a", fg=ORANGE, font=("Segoe UI", 9, "bold"),
-                         anchor="w", justify="left", wraplength=430).pack(fill="x")
-                for opt in options:
-                    tk.Button(box, text=opt, bg="#3a2f1d", fg=FG, relief="flat",
-                              font=("Segoe UI", 9), anchor="w", padx=10,
-                              command=lambda o=opt: self.store.resolve(
-                                  rid, "deny", f"The user answered: {o}")
-                              ).pack(fill="x", pady=1)
-                tk.Button(box, text="Answer in the app instead", bg="#26211a", fg=FG3,
-                          relief="flat", font=("Segoe UI", 8),
-                          command=lambda: self.store.resolve(rid, "none")
-                          ).pack(anchor="w", pady=(3, 0))
-            else:
-                tk.Label(box, text=f"✋ {p['tool_name']}", bg="#26211a", fg=ORANGE,
-                         font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
-                if p["summary"]:
-                    tk.Label(box, text=p["summary"][:200], bg="#26211a", fg=FG2,
-                             font=("Consolas", 8), anchor="w", justify="left",
-                             wraplength=430).pack(fill="x")
-                reason_var = tk.StringVar()
-                entry = tk.Entry(box, textvariable=reason_var, bg="#1a1712", fg=FG2,
-                                 insertbackground=FG2, relief="flat",
-                                 font=("Segoe UI", 8))
-                entry.pack(fill="x", pady=(4, 0), ipady=2)
-                entry.insert(0, "")
-                tk.Label(box, text="deny reason (optional) — sent to the agent",
-                         bg="#26211a", fg=FG3, font=("Segoe UI", 7),
-                         anchor="w").pack(fill="x")
-                btns = tk.Frame(box, bg="#26211a")
-                btns.pack(fill="x", pady=(4, 0))
+            self.render_pending(inner, p, cbg)
+        card.finish()
 
-                def do_deny(r=rid, v=reason_var):
-                    reason = v.get().strip() or "Denied from AI Island"
-                    self.store.resolve(r, "deny", reason)
+    def render_pending(self, inner, p, cbg):
+        box = tk.Frame(inner, bg="#1d1710")
+        box.pack(fill="x", pady=(6, 0), ipady=6, ipadx=8)
+        rid = p["request_id"]
+        options = p.get("options") or []
+        if options:
+            tk.Label(box, text=p.get("summary") or "The agent has a question",
+                     bg="#1d1710", fg=ORANGE, anchor="w", justify="left",
+                     wraplength=400, font=kit.font(9, "bold")).pack(fill="x")
+            for opt in options:
+                kit.FlatButton(box, opt[:60],
+                               lambda o=opt: self.store.resolve(rid, "deny",
+                                                                f"The user answered: {o}"),
+                               bg="#3a2f1d", fg=FG, padx=10, pady=4,
+                               size=9, weight="normal").pack(fill="x", pady=1)
+            kit.FlatButton(box, "answer in the app instead",
+                           lambda: self.store.resolve(rid, "none"),
+                           bg="#1d1710", fg=FG3, padx=2, pady=2, size=8,
+                           weight="normal").pack(anchor="w", pady=(3, 0))
+            return
 
-                tk.Button(btns, text="✓ Allow", bg="#1f7a33", fg=FG, relief="flat",
-                          font=("Segoe UI", 9, "bold"), padx=14,
-                          command=lambda: self.store.resolve(rid, "allow")).pack(side="left", padx=(0, 6))
-                tk.Button(btns, text="✕ Deny", bg="#7a2626", fg=FG, relief="flat",
-                          font=("Segoe UI", 9, "bold"), padx=14,
-                          command=do_deny).pack(side="left")
+        tk.Label(box, text=f"\u270b {p['tool_name']}", bg="#1d1710", fg=ORANGE,
+                 anchor="w", font=kit.font(9, "bold")).pack(fill="x")
+        if p.get("summary"):
+            tk.Label(box, text=p["summary"][:220], bg="#141017", fg=FG2, anchor="w",
+                     justify="left", wraplength=396, font=kit.mono(8),
+                     padx=6, pady=4).pack(fill="x", pady=(3, 0))
+        # tkinter Entry has no placeholder; fake one so the field doesn't read
+        # as an empty dead band.
+        reason = tk.StringVar()
+        ent = tk.Entry(box, textvariable=reason, bg="#2a2118", fg="#6a6e75",
+                       insertbackground=FG2, relief="flat", font=kit.font(8))
+        ent.pack(fill="x", pady=(5, 0), ipady=2)
+        hint = "deny reason (optional) \u2014 sent to the agent"
+        ent.insert(0, hint)
+
+        def _focus_in(_e):
+            if reason.get() == hint:
+                ent.delete(0, "end")
+                ent.configure(fg=FG2)
+
+        def _focus_out(_e):
+            if not reason.get().strip():
+                ent.insert(0, hint)
+                ent.configure(fg="#6a6e75")
+
+        ent.bind("<FocusIn>", _focus_in)
+        ent.bind("<FocusOut>", _focus_out)
+        row = tk.Frame(box, bg="#1d1710")
+        row.pack(fill="x", pady=(5, 0))
+        kit.FlatButton(row, "\u2713  Allow", lambda: self.store.resolve(rid, "allow"),
+                       bg="#1f7a33", hover="#279440", padx=18,
+                       pady=5).pack(side="left", padx=(0, 6))
+        kit.FlatButton(row, "\u2715  Deny",
+                       lambda: self.store.resolve(rid, "deny",
+                                                  (reason.get().strip() if reason.get().strip() != hint else "") or "Denied from AI Island"),
+                       bg="#7a2626", hover="#943030", padx=18,
+                       pady=5).pack(side="left")
 
     def bar_menu(self, event):
         m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG)
