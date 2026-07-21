@@ -47,6 +47,7 @@ TARGETS = [
         "SessionStart": entry("claude", 600, powershell=True),
         "SessionEnd": entry("claude", 600, powershell=True),
         "PreToolUse": entry("claude", 600, matcher="*", powershell=True),
+        "PostToolUse": entry("claude", 600, matcher="*", powershell=True),
         "PermissionRequest": entry("claude", 3600, matcher="*", powershell=True),
         "Notification": entry("claude", 600, powershell=True),
         "Stop": entry("claude", 600, powershell=True),

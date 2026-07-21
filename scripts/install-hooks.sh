@@ -69,6 +69,7 @@ targets = [
         "SessionStart": entry(claude_cmd, 600),
         "SessionEnd": entry(claude_cmd, 600),
         "PreToolUse": entry(claude_cmd, 600, matcher="*"),
+        "PostToolUse": entry(claude_cmd, 600, matcher="*"),
         "PermissionRequest": entry(claude_cmd, 3600, matcher="*"),
         "Notification": entry(claude_cmd, 600),
         "Stop": entry(claude_cmd, 600),

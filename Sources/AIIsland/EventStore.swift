@@ -39,6 +39,18 @@ final class EventStore: ObservableObject {
             terminalPid: nil,
             pending: nil
         )
+        // If the user answered in the agent's own prompt instead of here, our
+        // hook is still blocked and the card would sit forever. Any sign the
+        // session moved on means that request is settled elsewhere: release
+        // the held connection with no decision (never allow) and drop the card.
+        if let stale = session.pending, Self.indicatesProgress(event) {
+            Log.info("pending \(stale.id) settled in the agent — clearing stale card")
+            stale.respond(.none, nil)
+            session.pending = nil
+            session.status = .working
+            session.currentActivity = nil
+        }
+
         if let cwd = event.cwd, !cwd.isEmpty { session.cwd = cwd }
         if let pid = event.terminalPid { session.terminalPid = pid }
         if let pid = event.agentPid { session.agentPid = pid }
@@ -396,6 +408,21 @@ final class EventStore: ObservableObject {
             return short.isEmpty ? "Working…" : short
         default:
             return "Using \(tool)"
+        }
+    }
+
+    /// Does this event mean the session carried on past a pending approval?
+    /// A fresh permission request is excluded — that supersedes rather than
+    /// settles, and is handled in its own branch.
+    static func indicatesProgress(_ event: AgentEvent) -> Bool {
+        switch event.eventType {
+        case .toolStart, .toolEnd, .sessionEnd:
+            return true
+        case .notification:
+            return event.status == "done" || event.userPrompt != nil
+                || event.assistantReply != nil
+        case .permissionRequest, .sessionStart:
+            return false
         }
     }
 

@@ -124,6 +124,17 @@ curl -s -m 1 -X POST "$BASE/event" -d '{"agent":"claude-code","session_id":"s1",
 sleep 2
 assert_json "T11 disconnect clears pending" "d.get('pending') is None" "$(sess s1)"
 
+# Answered in the agent's own prompt: the session moves on while we still hold
+# the request. The card must clear and the hook must get NO decision.
+( post '{"agent":"claude-code","session_id":"s1","event_type":"permission_request","tool_name":"Bash","tool_input_summary":"npm run deploy"}' > "$TMP/t11b.out" ) &
+J=$!
+sleep 1
+[ -n "$(pending_id)" ] && ok "T11b request held" || bad "T11b request held" "no pending"
+post '{"agent":"claude-code","session_id":"s1","event_type":"tool_end","tool_name":"Bash"}' > /dev/null
+wait "$J" 2>/dev/null
+assert_json "T11c stale card released with no decision" "d['decision']=='none'" "$(cat "$TMP/t11b.out")"
+assert_json "T11d stale card gone from board" "d.get('pending') is None and d['status']=='working'" "$(sess s1)"
+
 post '{"agent":"gemini","session_id":"g1","event_type":"session_end"}' > /dev/null
 assert_json "T12 session_end removes" "d=={}" "$(sess g1)"
 

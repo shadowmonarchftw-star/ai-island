@@ -115,6 +115,17 @@ def activity_line(tool, summary):
     return f"Using {tool}"
 
 
+def _indicates_progress(ev, etype):
+    """Did the session carry on past a pending approval? A new permission
+    request supersedes rather than settles, so it is excluded."""
+    if etype in ("tool_start", "tool_end", "session_end"):
+        return True
+    if etype == "notification":
+        return (ev.get("status") == "done" or ev.get("user_prompt")
+                or ev.get("assistant_reply"))
+    return False
+
+
 class Store:
     """Thread-safe session board. Sessions keyed by 'agent:session_id'."""
 
@@ -218,6 +229,15 @@ class Store:
             s["last_activity"] = time.time()
 
             decision = ("none", None)
+            # Answered in the agent's own prompt? Our hook is still blocked and
+            # the card would sit forever. Any sign of forward progress means
+            # it was settled there: release with no decision, drop the card.
+            if s.get("pending") and _indicates_progress(ev, etype):
+                log(f"pending {s['pending']['request_id']} settled in the agent — clearing")
+                self._resolve_pending_locked(s, ("none", None))
+                s["status"] = "working"
+                s["activity"] = None
+
             if ev.get("agent_pid"):
                 s["agent_pid"] = ev["agent_pid"]
             if etype == "session_start":
@@ -275,7 +295,9 @@ class Store:
                 entry = self.pending.pop(rid, None)
                 decision = entry["decision"] if entry and gate.is_set() else ("none", None)
                 s = self.sessions.get(key)
-                if s is not None and s.get("pending", {}).get("request_id") == rid:
+                # "pending" may be present-but-None once a card is cleared, so
+                # the dict default is not enough here.
+                if s is not None and (s.get("pending") or {}).get("request_id") == rid:
                     s["pending"] = None
                     s["status"] = "working"
                     s["activity"] = None
