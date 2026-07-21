@@ -22,6 +22,10 @@ final class TouchBarController: NSObject {
     private var stripItem: NSCustomTouchBarItem?
     private let stripButton = NSButton(title: "", target: nil, action: nil)
     private var modalShown = false
+    /// The system drops third-party Control Strip items whenever it re-lays
+    /// out the Touch Bar (app switches, wake from sleep, another app taking
+    /// the bar). Re-assert presence periodically so ours comes back.
+    private var keepAlive: Timer?
 
     init(store: EventStore) {
         self.store = store
@@ -48,11 +52,25 @@ final class TouchBarController: NSObject {
         stripItem = item
         PrivateDFR.shared.addSystemTrayItem(item)
         PrivateDFR.shared.setControlStripPresence(stripIdentifier.rawValue, visible: true)
+        startKeepAlive()
         refresh()
+    }
+
+    private func startKeepAlive() {
+        keepAlive?.invalidate()
+        keepAlive = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            guard let self, Self.enabled, let item = self.stripItem, !self.modalShown else { return }
+            // Re-adding is how the item reappears after the system has
+            // discarded it; presence alone is not always enough.
+            PrivateDFR.shared.addSystemTrayItem(item)
+            PrivateDFR.shared.setControlStripPresence(self.stripIdentifier.rawValue, visible: true)
+        }
     }
 
     private func remove() {
         dismissModal()
+        keepAlive?.invalidate()
+        keepAlive = nil
         guard let item = stripItem else { return }
         PrivateDFR.shared.setControlStripPresence(stripIdentifier.rawValue, visible: false)
         PrivateDFR.shared.removeSystemTrayItem(item)
