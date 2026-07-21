@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var codexWatcher: CodexWatcher!
     private var antigravityWatcher: AntigravityWatcher!
     private var ntfyReplies: NtfyReplyWatcher!
+    private var discovery: DiscoveryWatcher!
+    private var sigToggle: DispatchSourceSignal?
     private var pet: PetController?
     private var touchBar: TouchBarController?
     private var server: HTTPServer!
@@ -113,6 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.panel?.applyHiddenPreference()
         }
         NotificationCenter.default.addObserver(
+            forName: .init("openSettings"), object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.settingsController.show()
+        }
+        NotificationCenter.default.addObserver(
             forName: .init("petPreferenceChanged"), object: nil, queue: .main
         ) { [weak self] note in
             if note.userInfo?["reset"] as? Bool == true {
@@ -121,8 +128,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.pet?.applyPreference()
             self?.touchBar?.applyPreference()
         }
+        // Discovery is a UI-facing convenience and reads host-wide process
+        // state, so it stays out of headless runs — a sandboxed test instance
+        // must not ingest whatever agents happen to be running on the machine.
+        discovery = DiscoveryWatcher(store: store)
+        discovery.start()
+        installPanelSignal()
         refreshStatusItem()
         panel?.show()   // island is persistent — visible from launch
+    }
+
+    /// `kill -USR1 <pid>` toggles the panel. Lets the smoke tests open and
+    /// close the island without synthesising mouse or keyboard input.
+    private func installPanelSignal() {
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { [weak self] in self?.panel?.toggle() }
+        source.resume()
+        sigToggle = source
     }
 
     @objc private func toggle() {
@@ -181,6 +204,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.title = active > 0 ? " \(active)" : ""
         }
     }
+}
+
+// Prints what process discovery currently sees and exits. Touches no state —
+// used by the smoke suite and for diagnosing "why is my agent not showing up".
+if ProcessInfo.processInfo.environment["ISLAND_DISCOVERY_DUMP"] != nil {
+    for d in ProcessDiscovery.scan() {
+        print("\(d.kind.rawValue)\tpid=\(d.pid)\ttty=\(d.tty)\tbusy=\(d.looksBusy)"
+              + "\tcwd=\(d.cwd ?? "-")\ttranscript=\(d.transcriptPath ?? "-")")
+    }
+    exit(0)
 }
 
 let app = NSApplication.shared

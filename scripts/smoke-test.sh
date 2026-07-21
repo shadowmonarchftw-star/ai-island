@@ -218,6 +218,32 @@ kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
 launch
 assert_json "T22 persistence across restart" "d.get('user_prompt')=='remember me'" "$(sess keep1)"
 
+say "== Process discovery =="
+# Discovery reads host process state, so it is exercised through the dump mode
+# rather than the sandboxed instance. A stub named like an agent, on a real
+# tty, proves classification + lsof cwd resolution end to end.
+mkdir -p "$TMP/fakebin"
+printf '#!/bin/sh\nsleep 60\n' > "$TMP/fakebin/gemini"
+chmod +x "$TMP/fakebin/gemini"
+( cd "$TMP" && script -q /dev/null "$TMP/fakebin/gemini" >/dev/null 2>&1 & )
+sleep 2
+DUMP=$(ISLAND_DISCOVERY_DUMP=1 "$REPO/.build/debug/AIIsland" 2>/dev/null)
+DUMP_RC=$?
+[ "$DUMP_RC" = "0" ] && ok "T23 discovery dump exits clean" \
+  || bad "T23 discovery dump exits clean" "exit $DUMP_RC"
+printf '%s' "$DUMP" | grep -q "^gemini	pid=" \
+  && ok "T24 finds tty-attached agent process" \
+  || bad "T24 finds tty-attached agent process" "not in dump: $(printf '%s' "$DUMP" | head -c 200)"
+RTMP=$(cd "$TMP" && pwd -P)   # /tmp is a symlink; lsof reports the real path
+printf '%s' "$DUMP" | grep -q "cwd=$RTMP" \
+  && ok "T25 resolves process cwd via lsof" \
+  || bad "T25 resolves process cwd via lsof" "cwd=$RTMP not in dump"
+pkill -f "$TMP/fakebin/gemini" 2>/dev/null
+sleep 2
+printf '%s' "$(ISLAND_DISCOVERY_DUMP=1 "$REPO/.build/debug/AIIsland" 2>/dev/null)" | grep -q "cwd=$RTMP" \
+  && bad "T26 dead process leaves discovery" "still listed" \
+  || ok "T26 dead process leaves discovery"
+
 say ""
 say "==> $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ]

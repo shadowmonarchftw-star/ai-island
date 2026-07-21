@@ -54,6 +54,13 @@ final class EventStore: ObservableObject {
         if let cwd = event.cwd, !cwd.isEmpty { session.cwd = cwd }
         if let pid = event.terminalPid { session.terminalPid = pid }
         if let pid = event.agentPid { session.agentPid = pid }
+        // A hook has claimed this session, so drop any observed twin now rather
+        // than showing the same agent twice until the next discovery poll.
+        sessions.removeAll { other in
+            guard other.observed, other.agent == session.agent else { return false }
+            if let a = other.agentPid, let b = session.agentPid, a == b { return true }
+            return !session.cwd.isEmpty && other.cwd == session.cwd
+        }
         if let title = event.sessionTitle, !title.isEmpty { session.title = title }
         if let originStr = event.origin, let origin = SessionOrigin(rawValue: originStr) {
             session.origin = origin
@@ -211,6 +218,64 @@ final class EventStore: ObservableObject {
     /// First session currently waiting — target of global allow/deny shortcuts.
     var firstWaiting: Session? { sessions.first { $0.pending != nil } }
 
+    // MARK: - Process discovery (read-only fallback layer)
+
+    /// Agents seen running with no hook session behind them. Proof that hooks
+    /// are not firing for that agent, which a config-file check cannot tell.
+    @Published private(set) var hooklessAgents: Set<AgentKind> = []
+
+    /// Reconciles the observed-session rows with what `ps` currently sees.
+    /// Hook-owned sessions are never created, mutated or removed here.
+    func applyDiscovery(_ found: [DiscoveredAgent]) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let before = sessions.count
+
+        // A hook session and a discovered process are the same session when
+        // the transcript is named after the session id (exact), when the pid
+        // matches, or — last resort, since the adapter's grandparent pid guess
+        // can drift — when the cwd matches.
+        func hookOwned(_ d: DiscoveredAgent) -> Bool {
+            sessions.contains { s in
+                guard !s.observed, s.agent == d.kind else { return false }
+                if let hint = d.sessionHint, hint == s.sessionId { return true }
+                if let pid = s.agentPid, pid == d.pid { return true }
+                if let cwd = d.cwd, !cwd.isEmpty, s.cwd == cwd { return true }
+                return false
+            }
+        }
+
+        let unhooked = found.filter { !hookOwned($0) }
+        let liveIDs = Set(unhooked.map { Self.observedID($0) })
+        sessions.removeAll { $0.observed && !liveIDs.contains($0.id) }
+
+        for d in unhooked {
+            let key = Self.observedID(d)
+            guard !ignoredSessionIDs.contains(key) else { continue }
+            let activity = d.lastWrite ?? Date()
+            let status: SessionStatus = d.looksBusy ? .working : .idle
+            if let idx = sessions.firstIndex(where: { $0.id == key }) {
+                sessions[idx].status = status
+                sessions[idx].lastActivity = activity
+                if let cwd = d.cwd, !cwd.isEmpty { sessions[idx].cwd = cwd }
+            } else {
+                sessions.append(Session(
+                    id: key, agent: d.kind, sessionId: "proc-\(d.pid)",
+                    cwd: d.cwd ?? "", customLabel: nil, status: status,
+                    lastToolName: nil, lastActivity: activity,
+                    terminalPid: nil, pending: nil,
+                    currentActivity: nil, agentPid: d.pid, observed: true))
+            }
+        }
+
+        let missing = Set(unhooked.map(\.kind))
+        if missing != hooklessAgents { hooklessAgents = missing }
+        if sessions.count != before { onChange?() }
+    }
+
+    private static func observedID(_ d: DiscoveredAgent) -> String {
+        "\(d.kind.rawValue):proc-\(d.pid)"
+    }
+
     // MARK: - Persistence (board survives app restarts)
 
     private struct PersistedHistoryItem: Codable {
@@ -256,7 +321,9 @@ final class EventStore: ObservableObject {
     }
 
     private func saveNow() {
-        let items = sessions.map { s in
+        // Observed rows are derived from live processes — re-derived in
+        // seconds on next launch, and misleading if restored stale.
+        let items = sessions.filter { !$0.observed }.map { s in
             PersistedSession(
                 id: s.id, agent: s.agent.rawValue, sessionId: s.sessionId,
                 cwd: s.cwd, customLabel: s.customLabel,

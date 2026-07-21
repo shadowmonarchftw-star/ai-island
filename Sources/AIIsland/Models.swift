@@ -201,6 +201,9 @@ struct Session: Identifiable {
     /// Human-readable "what the AI is doing right now" line.
     var currentActivity: String?
     var agentPid: Int?
+    /// Found by process discovery rather than reported by a hook. Read-only:
+    /// never carries a pending request, never persisted. See ProcessDiscovery.
+    var observed: Bool = false
 
     /// Multi-step progress: (stepNumber, totalSteps, subject) of the task
     /// currently in progress, if the agent published a plan.

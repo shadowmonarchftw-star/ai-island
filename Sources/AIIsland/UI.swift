@@ -88,6 +88,15 @@ struct IslandPanelView: View {
             .buttonStyle(.plain)
             .foregroundStyle(Palette.secondaryText)
             .help(muted ? "Unmute alerts" : "Mute alerts")
+            Button {
+                NotificationCenter.default.post(name: .init("openSettings"), object: nil)
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 11))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.secondaryText)
+            .help("Settings")
             Button { WarpActivator.bringToFront() } label: {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 11))
@@ -169,11 +178,26 @@ struct IslandPanelView: View {
                         .font(.system(size: 12))
                         .frame(maxWidth: 220)
                     } else {
-                        Text(titleLine(session))
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Palette.titleText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        HStack(spacing: 5) {
+                            Text(titleLine(session))
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Palette.titleText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            // Found by process discovery, not by a hook: we can
+                            // see it running but cannot approve for it.
+                            if session.observed {
+                                Text("no hooks")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Palette.orange)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule().fill(Palette.orange.opacity(0.15))
+                                    )
+                                    .help("Detected as a running process. Install hooks to approve from here.")
+                            }
+                        }
                     }
                     if let prompt = session.lastUserPrompt {
                         (Text("You: ").bold() + Text(prompt))
