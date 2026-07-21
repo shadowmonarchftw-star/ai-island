@@ -403,6 +403,73 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
 
+class NtfyReplyThread(threading.Thread):
+    """Polls the private reply topic for Allow/Deny taps from the phone.
+
+    Outbound only — no tunnel, no open port. A reply is honoured solely while
+    a request with that exact id is still live, so stale or forged ids are
+    ignored. Off unless a reply topic is set and replies are enabled.
+    """
+
+    def __init__(self, store, config_getter):
+        super().__init__(daemon=True)
+        self.store = store
+        self.config = config_getter
+        self.since = int(time.time())
+        self.seen = []
+
+    def run(self):
+        import urllib.request
+        while True:
+            time.sleep(3)
+            try:
+                cfg = self.config()
+                topic = (cfg.get("ntfy_reply_topic") or "").strip()
+                if not cfg.get("ntfy_replies") or not topic:
+                    continue
+                with self.store.lock:
+                    has_pending = any(s.get("pending") for s in self.store.sessions.values())
+                if not has_pending:
+                    continue
+                server = (cfg.get("ntfy_server") or "https://ntfy.sh").strip()
+                url = f"{server}/{topic}/json?poll=1&since={self.since}"
+                with urllib.request.urlopen(url, timeout=10) as r:
+                    text = r.read().decode("utf-8", "replace")
+                for line in text.splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if d.get("event") != "message":
+                        continue
+                    self.since = max(self.since, d.get("time", self.since))
+                    mid = d.get("id")
+                    if mid:
+                        if mid in self.seen:
+                            continue
+                        self.seen.append(mid)
+                        del self.seen[:-200]
+                    self.apply(d.get("message", "").strip())
+            except Exception as e:
+                log(f"ntfy reply poll failed: {e}")
+
+    def apply(self, reply):
+        verb, _, rid = reply.partition(":")
+        verb = verb.lower()
+        if verb not in ("allow", "deny") or not rid:
+            return
+        with self.store.lock:
+            live = any((s.get("pending") or {}).get("request_id") == rid
+                       for s in self.store.sessions.values())
+        if not live:
+            log(f"ntfy reply for unknown/expired request {rid} — ignored")
+            return
+        log(f"ntfy reply: {verb} {rid}")
+        self.store.resolve(rid, verb, "Denied from phone" if verb == "deny" else None)
+
+
 def pid_alive(pid):
     """Windows-safe process existence check."""
     try:

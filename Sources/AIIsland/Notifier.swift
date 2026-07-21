@@ -15,7 +15,10 @@ final class Notifier {
     private func pushNtfy(_ session: Session) {
         let defaults = UserDefaults.standard
         let topic = (defaults.string(forKey: "ntfyTopic") ?? "").trimmingCharacters(in: .whitespaces)
-        guard !topic.isEmpty else { return }
+        guard !topic.isEmpty else {
+            Log.info("ntfy: no topic configured — push skipped")
+            return
+        }
         let server = (defaults.string(forKey: "ntfyServer") ?? "https://ntfy.sh")
             .trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: "\(server)/\(topic)") else { return }
@@ -28,13 +31,48 @@ final class Notifier {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = String(body).data(using: .utf8)
-        req.setValue(title, forHTTPHeaderField: "Title")
+        // Header values are latin-1; strip anything non-ASCII (emoji in a
+        // session label would otherwise 400 the whole push).
+        req.setValue(Self.asciiSafe(title), forHTTPHeaderField: "Title")
         req.setValue("orange_circle", forHTTPHeaderField: "Tags")
         req.setValue("default", forHTTPHeaderField: "Priority")
         req.timeoutInterval = 10
-        URLSession.shared.dataTask(with: req) { _, _, err in
-            if let err { Log.error("ntfy push failed: \(err.localizedDescription)") }
+
+        // Two-way: Allow/Deny buttons that POST the decision to the private
+        // reply topic, which NtfyReplyWatcher polls. Only for real approval
+        // requests (a bare "waiting" nudge has nothing to decide).
+        if let pending = session.pending, NtfyReplyWatcher.enabled {
+            let replyURL = "\(NtfyReplyWatcher.server)/\(NtfyReplyWatcher.replyTopic)"
+            let id = pending.id.uuidString
+            // Labels must be plain ASCII — HTTP headers are latin-1, and an
+            // emoji here makes ntfy reject the whole message (400, "label is
+            // required").
+            let actions = [
+                "http, Allow, \(replyURL), method=POST, body=allow:\(id), clear=true",
+                "http, Deny, \(replyURL), method=POST, body=deny:\(id), clear=true",
+            ].joined(separator: "; ")
+            req.setValue(actions, forHTTPHeaderField: "Actions")
+        }
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err {
+                Log.error("ntfy push failed: \(err.localizedDescription)")
+                return
+            }
+            // ntfy rejects malformed headers with 4xx — never fail silently.
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code >= 300 {
+                let detail = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                Log.error("ntfy push HTTP \(code): \(detail.prefix(200))")
+            } else {
+                Log.info("ntfy push HTTP \(code) → \(topic)")
+            }
         }.resume()
+    }
+
+    /// HTTP header values must be ASCII — anything else breaks ntfy parsing.
+    static func asciiSafe(_ s: String) -> String {
+        let cleaned = s.unicodeScalars.map { $0.isASCII ? Character($0) : " " }
+        return String(cleaned).trimmingCharacters(in: .whitespaces)
     }
 
     /// Fire a test push so the user can confirm topic/server before relying on it.

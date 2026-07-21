@@ -11,6 +11,8 @@ struct SettingsView: View {
     @AppStorage("hideIsland") private var hideIsland = false
     @AppStorage("ntfyTopic") private var ntfyTopic = ""
     @AppStorage("ntfyServer") private var ntfyServer = "https://ntfy.sh"
+    @AppStorage("ntfyReplies") private var ntfyReplies = false
+    @AppStorage("ntfyReplyTopic") private var ntfyReplyTopic = ""
     @State private var pushStatus = ""
     @State private var health: [HealthItem] = []
     @State private var installerOutput = ""
@@ -46,6 +48,25 @@ struct SettingsView: View {
                     Button("Send test push") { pushStatus = Notifier.testPush() }
                     if !pushStatus.isEmpty {
                         Text(pushStatus).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
+
+                Divider()
+                Toggle("Allow approving from the phone (Allow/Deny buttons)", isOn: $ntfyReplies)
+                    .onChange(of: ntfyReplies) { on in
+                        if on, ntfyReplyTopic.isEmpty {
+                            ntfyReplyTopic = NtfyReplyWatcher.generateReplyTopic()
+                        }
+                    }
+                if ntfyReplies {
+                    Text("⚠︎ Anyone who learns the reply topic below can approve commands on this Mac. It is random and separate from your alert topic — do not share it. Subscribing to it on the phone is NOT required; the buttons work regardless.")
+                        .font(.system(size: 10)).foregroundStyle(.orange)
+                    HStack {
+                        TextField("Reply topic", text: $ntfyReplyTopic)
+                            .font(.system(size: 10, design: .monospaced))
+                        Button("Regenerate") {
+                            ntfyReplyTopic = NtfyReplyWatcher.generateReplyTopic()
+                        }
                     }
                 }
             }

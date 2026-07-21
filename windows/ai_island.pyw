@@ -9,8 +9,9 @@ import time
 import tkinter as tk
 
 from ai_island_core import (
-    AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread, Store,
-    fetch_usage, hook_health, load_config, log, save_config, start_server,
+    AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread,
+    NtfyReplyThread, Store, fetch_usage, hook_health, load_config, log,
+    save_config, start_server,
 )
 
 try:
@@ -62,6 +63,7 @@ class App:
         CodexWatcher(self.store).start()
         AntigravityWatcher(self.store).start()
         LivenessThread(self.store).start()
+        NtfyReplyThread(self.store, lambda: self.config).start()
         threading.Thread(target=self.usage_loop, daemon=True).start()
         self.start_tray()
         self.tick()
@@ -161,6 +163,36 @@ class App:
                   relief="flat", font=("Segoe UI", 8), padx=8).pack(anchor="w", pady=(2, 0))
         push_status.pack(anchor="w")
 
+        # Two-way: Allow/Deny buttons in the phone notification.
+        replies_var = tk.BooleanVar(value=self.config.get("ntfy_replies", False))
+        reply_topic_var = tk.StringVar(value=self.config.get("ntfy_reply_topic", ""))
+
+        def toggle_replies():
+            self.config["ntfy_replies"] = replies_var.get()
+            if replies_var.get() and not reply_topic_var.get().strip():
+                import random
+                rt = "ai-island-rp-" + "".join(random.choice("0123456789abcdef") for _ in range(12))
+                reply_topic_var.set(rt)
+                self.config["ntfy_reply_topic"] = rt
+            save_config(self.config)
+
+        tk.Checkbutton(frame, text="Allow approving from the phone (Allow/Deny buttons)",
+                       variable=replies_var, command=toggle_replies, bg=BG, fg=FG2,
+                       selectcolor=CARD, activebackground=BG,
+                       font=("Segoe UI", 9)).pack(anchor="w", pady=(6, 0))
+        tk.Label(frame, text="Anyone who learns the reply topic can approve commands on this PC. Keep it secret.",
+                 bg=BG, fg=ORANGE, font=("Segoe UI", 8), wraplength=420,
+                 justify="left").pack(anchor="w")
+        rr = tk.Frame(frame, bg=BG); rr.pack(fill="x", pady=1)
+        tk.Label(rr, text="Reply:", bg=BG, fg=FG2, font=("Segoe UI", 8),
+                 width=7, anchor="w").pack(side="left")
+        re_ = tk.Entry(rr, textvariable=reply_topic_var, bg=CARD, fg=FG,
+                       insertbackground=FG, relief="flat", font=("Consolas", 8))
+        re_.pack(side="left", fill="x", expand=True, ipady=2)
+        re_.bind("<FocusOut>", lambda *_: (self.config.__setitem__("ntfy_reply_topic",
+                                                                   reply_topic_var.get().strip()),
+                                           save_config(self.config)))
+
         tk.Label(frame, text="Hook health", bg=BG, fg=FG,
                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(10, 3))
         for agent, ok, detail in hook_health():
@@ -233,16 +265,32 @@ class App:
         p = session.get("pending") or {}
         body = (f"{p['tool_name']}: {p.get('summary', '')[:140]}" if p
                 else session.get("activity") or "waiting")
+        # Allow/Deny buttons when phone replies are on and something is pending.
+        actions = None
+        reply_topic = (self.config.get("ntfy_reply_topic") or "").strip()
+        if p and self.config.get("ntfy_replies") and reply_topic:
+            reply_url = f"{server}/{reply_topic}"
+            rid = p["request_id"]
+            actions = (f"http, Allow, {reply_url}, method=POST, body=allow:{rid}, clear=true; "
+                       f"http, Deny, {reply_url}, method=POST, body=deny:{rid}, clear=true")
         threading.Thread(target=self._ntfy_post,
-                         args=(f"{server}/{topic}", title, body), daemon=True).start()
+                         args=(f"{server}/{topic}", title, body, actions),
+                         daemon=True).start()
 
     @staticmethod
-    def _ntfy_post(url, title, body):
+    def _ntfy_post(url, title, body, actions=None):
         import urllib.request
+        # Header values must be ASCII — emoji here makes ntfy reject the push.
+        def ascii_safe(s):
+            return "".join(c if ord(c) < 128 else " " for c in s).strip()
+        headers = {"Title": ascii_safe(title), "Tags": "orange_circle",
+                   "Priority": "default"}
+        if actions:
+            headers["Actions"] = ascii_safe(actions)
         try:
-            req = urllib.request.Request(url, data=body.encode(), headers={
-                "Title": title, "Tags": "orange_circle", "Priority": "default"})
-            urllib.request.urlopen(req, timeout=10).read()
+            req = urllib.request.Request(url, data=body.encode(), headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                log(f"ntfy push HTTP {r.status}")
         except Exception as e:
             log(f"ntfy push failed: {e}")
 

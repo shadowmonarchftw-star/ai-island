@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = EventStore()
     private var codexWatcher: CodexWatcher!
     private var antigravityWatcher: AntigravityWatcher!
+    private var ntfyReplies: NtfyReplyWatcher!
     private var server: HTTPServer!
     private var panel: PanelController?
     private var notifier: Notifier!
@@ -89,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexWatcher.start()
         antigravityWatcher = AntigravityWatcher(store: store)
         antigravityWatcher.start()
+        ntfyReplies = NtfyReplyWatcher(store: store)
+        ntfyReplies.start()
         store.restore()
         store.startLivenessTimer()
         guard !headless else { return }

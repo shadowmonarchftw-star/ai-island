@@ -105,10 +105,26 @@ watch (both mirror phone notifications) — whenever a session needs input:
 2. In AI Island → Settings → "Phone / watch alerts", enter the same topic.
    Click **Send test push** to confirm.
 
-One-way only (alert, not approve/deny — that needs the island reachable from
-the internet). Blank topic = off. Self-hostable: change the server field from
-`https://ntfy.sh` to your own ntfy instance. Works identically on macOS and
-Windows.
+Blank topic = off. Self-hostable: point the server field at your own ntfy
+instance. Works identically on macOS and Windows.
+
+### Approving from the phone (two-way)
+
+Turn on **"Allow approving from the phone"** in the same Settings section. The
+alert then carries **Allow / Deny** buttons; tapping one posts the decision to
+a private *reply topic*, which the island polls (outbound only — no tunnel, no
+open port, nothing exposed). The agent's held request resolves exactly as if
+you had clicked in the panel.
+
+Safety model:
+
+- The reply topic is randomly generated and separate from your alert topic, so
+  a leaked alert topic can't be used to approve anything. **Anyone who learns
+  the reply topic can approve commands on your machine — treat it as a
+  password**, and use "Regenerate" if it leaks.
+- A reply is honoured only while a request with that exact id is still
+  pending; stale, replayed, or forged ids are logged and ignored.
+- Off by default; disabling it stops the poller entirely.
 
 ## Remote sessions over SSH
 

@@ -154,10 +154,13 @@ final class EventStore: ObservableObject {
 
     // MARK: - UI actions
 
-    func resolve(requestID: UUID, decision: Decision, reason: String? = nil) {
+    func resolve(requestID: UUID, decision: Decision, reason: String? = nil,
+                 source: String = #function) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard let idx = sessions.firstIndex(where: { $0.pending?.id == requestID }),
               let pending = sessions[idx].pending else { return }
+        // Audit line — useful when reconstructing who approved what.
+        Log.info("resolve \(decision.rawValue) for \(requestID) via \(source)")
         pending.respond(decision, reason)
         sessions[idx].pending = nil
         sessions[idx].status = .working
