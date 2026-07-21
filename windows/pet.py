@@ -4,13 +4,43 @@ park anywhere. Independent of the bar: either surface can run alone.
 Clicking it opens a compact popover with just the session that needs you,
 including Allow/Deny, rather than the full board.
 """
+import sys
 import tkinter as tk
+
+try:
+    import ctypes
+except ImportError:
+    ctypes = None
 
 import ui_kit as kit
 from ai_island_core import AGENT_NAMES, save_config
 
 SIZE = 58
 DRAG_THRESHOLD = 4      # px of movement before a press counts as a drag
+
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+
+
+def _virtual_screen_bounds(root):
+    """Bounds of the full desktop spanning every monitor.
+
+    Tk's winfo_screenwidth/height only report the primary display, which
+    clamps dragging to it even when extended screens are attached. Falls
+    back to the primary screen off Windows (dev-only; -transparentcolor
+    is Windows-only too).
+    """
+    if sys.platform == "win32" and ctypes:
+        user32 = ctypes.windll.user32
+        left = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+        top = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+        width = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+        height = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+        return left, top, left + width, top + height
+    w, h = root.winfo_screenwidth(), root.winfo_screenheight()
+    return 0, 0, w, h
 
 
 class Pet:
@@ -105,9 +135,9 @@ class Pet:
         self.open_popover()
 
     def _clamp(self, x, y):
-        sw = self.app.root.winfo_screenwidth()
-        sh = self.app.root.winfo_screenheight()
-        return max(0, min(int(x), sw - SIZE)), max(0, min(int(y), sh - SIZE))
+        left, top, right, bottom = _virtual_screen_bounds(self.app.root)
+        return (max(left, min(int(x), right - SIZE)),
+                max(top, min(int(y), bottom - SIZE)))
 
     # ---------------------------------------------------------------- draw
     def draw(self):
@@ -257,11 +287,10 @@ class Pet:
         self.popover.update_idletasks()
         pw = self.popover.winfo_reqwidth()
         ph = self.popover.winfo_reqheight()
-        sw = self.app.root.winfo_screenwidth()
-        sh = self.app.root.winfo_screenheight()
+        left, top, right, bottom = _virtual_screen_bounds(self.app.root)
         px, py = self.win.winfo_x(), self.win.winfo_y()
-        x = max(8, min(px + SIZE // 2 - pw // 2, sw - pw - 8))
+        x = max(left + 8, min(px + SIZE // 2 - pw // 2, right - pw - 8))
         y = py + SIZE + 8
-        if y + ph > sh - 8:
-            y = max(8, py - ph - 8)
+        if y + ph > bottom - 8:
+            y = max(top + 8, py - ph - 8)
         self.popover.geometry(f"+{int(x)}+{int(y)}")
