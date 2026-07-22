@@ -7,6 +7,8 @@ open until the user clicks Allow/Deny (or POST /decide). Stdlib only.
 import json
 import os
 import re
+import shlex
+import subprocess
 import threading
 import time
 import uuid
@@ -126,6 +128,163 @@ def _indicates_progress(ev, etype):
     return False
 
 
+# ------------------------------------------------ hookless agent detection
+#
+# hook_health() above only proves a config file *mentions* our adapter. Both
+# Windows breakages so far passed that check green: the PowerShell quoting bug
+# (path present, correctly spelled, did nothing when invoked) and the missing
+# Codex `[features] hooks = true` flag. This is the live signal instead — an
+# agent process is running and nothing has ever reached us from it.
+#
+# Deliberately not the macOS "no hooks" session rows: Win32 exposes no cheap
+# way to read another process's working directory, so rows would be unlabeled,
+# and WSL agents are invisible to a Win32 process list entirely.
+
+_AGENT_EXE = {
+    "claude": "claude-code",
+    "codex": "codex",
+    "gemini": "gemini",
+    "opencode": "opencode",
+}
+# Agents that ship as scripts appear as `node ...\gemini` — matching only
+# argv[0] would never see them.
+_INTERPRETERS = {"node", "bun", "deno", "python", "pythonw", "python3",
+                 "sh", "bash", "zsh", "cmd", "powershell", "pwsh", "ruby", "perl"}
+_DROP_EXT = (".exe", ".cmd", ".bat", ".ps1", ".js", ".mjs", ".cjs")
+# Windows has no console-window flash if we ask for none.
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def _basename(token):
+    for sep in ("\\", "/"):
+        token = token.rsplit(sep, 1)[-1]
+    token = token.strip('"').lower()
+    for ext in _DROP_EXT:
+        if token.endswith(ext):
+            return token[: -len(ext)]
+    return token
+
+
+# npm installs a `claude.cmd` shim, but the shim is not the long-lived
+# process — what actually runs is `node.exe ...\node_modules\@anthropic-ai\
+# claude-code\cli.js`. So the package directory in the path is the only
+# reliable marker for script-based agents. Codex ships a native binary, so
+# argv[0] covers it.
+_PATH_MARKERS = (
+    ("claude-code", "claude-code"),
+    ("gemini-cli", "gemini"),
+    ("opencode", "opencode"),
+)
+# Our own adapter is invoked as `python adapter.py claude` — matching the
+# agent name inside our own tooling would report a phantom every poll.
+_NOT_AN_AGENT = ("adapter.py", "ai_island", "aiisland", "install_hooks")
+
+
+def classify_command(cmdline):
+    """Agent key for a process command line, or None if it isn't an agent."""
+    if not cmdline or not cmdline.strip():
+        return None
+    low = cmdline.lower()
+    if any(x in low for x in _NOT_AN_AGENT):
+        return None
+    try:
+        # posix=False keeps Windows backslashes intact (posix mode eats them).
+        tokens = shlex.split(cmdline, posix=False)
+    except ValueError:
+        tokens = cmdline.split()
+    if not tokens:
+        return None
+    name = _basename(tokens[0])
+    if name in _INTERPRETERS:
+        for nxt in tokens[1:]:
+            if nxt.strip('"').startswith(("-", "/")):
+                continue           # a flag, not the script being run
+            name = _basename(nxt)
+            break
+    if name in _AGENT_EXE:
+        return _AGENT_EXE[name]
+    for marker, agent in _PATH_MARKERS:
+        if marker in low:
+            return agent
+    return None
+
+
+def list_agent_processes():
+    """{(agent_key, pid)} for agent processes running now.
+
+    Uses CIM rather than `wmic`, which Windows 11 24H2 removed.
+    """
+    if os.name != "nt":
+        return set()
+    ps = (
+        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+        "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, text=True, timeout=15,
+            creationflags=_NO_WINDOW,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"process scan failed: {e}")
+        return set()
+    return parse_process_table(out)
+
+
+def parse_process_table(text):
+    """Parse `<pid>\\t<command line>` lines into {(agent_key, pid)}."""
+    found = set()
+    for line in (text or "").splitlines():
+        pid, _, cmd = line.partition("\t")
+        pid = pid.strip()
+        if not pid.isdigit():
+            continue
+        agent = classify_command(cmd)
+        if agent:
+            found.add((agent, int(pid)))
+    return found
+
+
+class HooklessWatcher(threading.Thread):
+    """Flags agents that are running while none of their hooks reach us."""
+
+    POLL = 10
+    # An agent whose hooks work announces itself almost immediately (Claude and
+    # Codex both fire a session hook on start), so silence past this window is
+    # a real signal rather than an agent someone left open without typing.
+    GRACE = 120
+
+    def __init__(self, store, lister=None):
+        super().__init__(daemon=True)
+        self.store = store
+        self._lister = lister or list_agent_processes
+        self._first_seen = {}      # (agent, pid) -> when we first saw it
+
+    def run(self):
+        while True:
+            time.sleep(self.POLL)
+            try:
+                self.poll()
+            except Exception as e:
+                log(f"hookless watcher error: {e}")
+
+    def poll(self, now=None):
+        now = now or time.time()
+        found = self._lister()
+        # Forget processes that exited, so a recycled pid restarts the clock.
+        self._first_seen = {k: v for k, v in self._first_seen.items() if k in found}
+        for key in found:
+            self._first_seen.setdefault(key, now)
+        stale = {
+            agent
+            for (agent, _pid), seen in self._first_seen.items()
+            if now - seen >= self.GRACE and not self.store.seen_event_from(agent)
+        }
+        self.store.set_hookless(stale)
+        return stale
+
+
 class Store:
     """Thread-safe session board. Sessions keyed by 'agent:session_id'."""
 
@@ -137,7 +296,24 @@ class Store:
         self.changed = threading.Event()
         self.ignored = set(load_config().get("ignored_sessions", []))
         self._save_timer = None
+        # Agents we have ever received an event from, and those running with
+        # no events at all — see HooklessWatcher.
+        self.seen_agents = set()
+        self.hookless = set()
         self._restore()
+
+    def seen_event_from(self, agent):
+        with self.lock:
+            return agent in self.seen_agents
+
+    def set_hookless(self, agents):
+        with self.lock:
+            if agents == self.hookless:
+                return
+            self.hookless = set(agents)
+        if agents:
+            log("hookless agents running: " + ", ".join(sorted(agents)))
+        self._touch()
 
     STATE_PATH = os.environ.get("ISLAND_STATE_FILE") \
         or os.path.join(HOME, ".aiisland", "sessions.json")
@@ -187,6 +363,10 @@ class Store:
         etype = ev.get("event_type")
         if agent not in AGENT_NAMES or not etype:
             raise ValueError("bad event")
+        # Proof this agent's hooks reach us — clears any hookless warning.
+        with self.lock:
+            self.seen_agents.add(agent)
+            self.hookless.discard(agent)
         key = f"{agent}:{sid}"
         if key in self.ignored:
             return ("none", None)
@@ -970,3 +1150,28 @@ def fetch_usage():
     except Exception:
         pass
     return out
+
+
+if __name__ == "__main__":
+    # Diagnostics, so detection can be checked on a real Windows box:
+    #   python ai_island_core.py processes   what we classify as an agent
+    #   python ai_island_core.py raw         every command line we can see
+    import sys
+    what = sys.argv[1] if len(sys.argv) > 1 else "processes"
+    if what == "raw":
+        if os.name != "nt":
+            print("raw dump is Windows-only")
+        else:
+            ps = ("Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+                  "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+            print(subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                capture_output=True, text=True, timeout=15,
+                creationflags=_NO_WINDOW).stdout)
+    else:
+        found = list_agent_processes()
+        if not found:
+            print("no agent processes detected"
+                  + ("" if os.name == "nt" else " (not Windows — always empty here)"))
+        for agent, pid in sorted(found):
+            print(f"{agent}\tpid={pid}")

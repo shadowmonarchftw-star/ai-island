@@ -46,6 +46,29 @@ Skip entirely if the machine only uses desktop apps — watchers need no hooks.
 
 Win+R → `shell:startup` → put a shortcut to `ai_island.pyw` (or the exe) there.
 
+## Is it actually wired up?
+
+Settings lists a **hook health** check per agent, but that only proves a config
+file mentions our adapter — both Windows breakages so far (the PowerShell
+quoting bug, the missing Codex `[features] hooks = true` flag) left it green
+while nothing worked.
+
+So Settings also warns when an agent is **running right now with no hook events
+reaching us**. That is the signal worth trusting: if it appears, re-run
+`install_hooks.py`. It waits 2 minutes after a process appears before saying
+anything, and any single event from that agent clears it.
+
+Check what it detects on your machine:
+
+```bat
+python ai_island_core.py processes   :: what we classify as an agent
+python ai_island_core.py raw         :: every command line we can see
+```
+
+If your agent is running and `processes` doesn't list it, paste the matching
+line from `raw` into an issue — agents launched through unusual shims may need
+another marker.
+
 ## Debug
 
 - `python ai_island.pyw --headless` — server + watchers without UI
@@ -57,6 +80,11 @@ Win+R → `shell:startup` → put a shortcut to `ai_island.pyw` (or the exe) the
 - Plainer UI (tkinter): no pixel sprites, no hover-expand (click the bar), no
   per-row timeline yet
 - No click-to-open-app on session rows
+- No hookless session rows. Windows gets only the *warning* that an agent is
+  running unhooked, not macOS's read-only `no hooks` rows: Win32 exposes no
+  cheap way to read another process's working directory, so rows would be
+  unlabeled, and agents running under **WSL are invisible** to a Win32 process
+  list — if you run your agents in WSL, the warning will never fire
 - Codex Desktop on Windows was not tested against a live install — the rollout
   format is the same cross-platform, but if rows don't appear, check
   `%USERPROFILE%\.codex\sessions` exists and `app.log` for parse errors

@@ -12,9 +12,9 @@ import ui_kit as kit
 from pet import Pet
 
 from ai_island_core import (
-    AGENT_NAMES, AntigravityWatcher, CodexWatcher, LivenessThread,
-    NtfyReplyThread, Store, fetch_usage, hook_health, load_config, log,
-    save_config, start_server,
+    AGENT_NAMES, AntigravityWatcher, CodexWatcher, HooklessWatcher,
+    LivenessThread, NtfyReplyThread, Store, fetch_usage, hook_health,
+    load_config, log, save_config, start_server,
 )
 
 try:
@@ -72,6 +72,7 @@ class App:
         CodexWatcher(self.store).start()
         AntigravityWatcher(self.store).start()
         LivenessThread(self.store).start()
+        HooklessWatcher(self.store).start()
         NtfyReplyThread(self.store, lambda: self.config).start()
         threading.Thread(target=self.usage_loop, daemon=True).start()
         self.start_tray()
@@ -245,6 +246,22 @@ class App:
                      font=("Segoe UI", 9, "bold")).pack(side="left")
             tk.Label(row, text=f" {agent} — {detail}", bg=BG, fg=FG3,
                      font=("Segoe UI", 8)).pack(side="left")
+
+        # The checks above only prove a config file mentions our adapter. This
+        # is the live signal: the agent is running and nothing reaches us.
+        hookless = sorted(AGENT_NAMES.get(a, a) for a in self.store.hookless)
+        if hookless:
+            warn = tk.Frame(frame, bg=BG)
+            warn.pack(fill="x", anchor="w", pady=(6, 0))
+            tk.Label(warn, text="!", bg=BG, fg=ORANGE,
+                     font=("Segoe UI", 9, "bold")).pack(side="left", anchor="n")
+            tk.Label(warn,
+                     text=(f" Running now with no hook events reaching us: "
+                           f"{', '.join(hookless)}.\n"
+                           f" Re-run install_hooks.py — the checks above can pass "
+                           f"while hooks still fail to fire."),
+                     bg=BG, fg=ORANGE, font=("Segoe UI", 8), justify="left",
+                     wraplength=430).pack(side="left", anchor="w")
 
         if self.store.ignored:
             tk.Label(frame, text="Ignored sessions", bg=BG, fg=FG,

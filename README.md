@@ -256,8 +256,13 @@ To see exactly what it finds:
 ISLAND_DISCOVERY_DUMP=1 .build/debug/AIIsland
 ```
 
-Windows doesn't have this — Win32 gives no cheap way to read another
-process's working directory, and WSL sessions are invisible to it.
+**Windows gets the warning but not the rows.** Its Settings shows the same
+"running now with no hook events reaching us" line — the check that matters,
+given both Windows breakages so far left the config check green. It can't do
+the rows: Win32 exposes no cheap way to read another process's working
+directory, and WSL agents are invisible to a Win32 process list, so the
+warning never fires for them. Check what it sees with
+`python ai_island_core.py processes`.
 
 **Both:** a session needing input turns orange, plays a sound and pops the
 board open. Settings has a **hook health** panel that tells you, per agent,
@@ -430,9 +435,9 @@ ISLAND_DISCOVERY_DUMP=1 .build/debug/AIIsland                 # what discovery s
   (macOS) or a code-signing certificate (Windows).
 - **Windows uses tkinter**, so it's close to but not pixel-identical with the
   SwiftUI island — no translucency or spring animations.
-- **Hookless detection is macOS-only and terminal-only.** It can't see agents
-  running inside a desktop app, over SSH, or in WSL, and Windows lacks it
-  entirely (no cheap way to read another process's working directory).
+- **Hookless detection can't see every agent.** macOS finds terminal-attached
+  processes only — not agents inside a desktop app or over SSH. Windows gets
+  the warning but not the session rows, and can't see WSL at all.
 - Hook contracts change between agent versions. Adapters fail loud into their
   log rather than dropping events silently.
 
