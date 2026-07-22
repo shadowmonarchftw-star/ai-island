@@ -41,6 +41,7 @@ Everything runs locally: no server, no account, no telemetry.
 | **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
 | **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |
 | **Desktop-app agents** | Codex Desktop and Antigravity are watched via their session files — no setup, monitor-only |
+| **Works before setup** | macOS finds running agents by process, so the board isn't empty before you've wired hooks — and it tells you when a hook has silently stopped firing |
 | **Liveness** | Sessions whose process died disappear on their own |
 
 ---
@@ -171,7 +172,8 @@ and the Startup shortcut.
 - **Chevron** on a row opens that session's activity timeline
 - Row buttons: ✎ rename · 🔕 ignore permanently · ✕ remove
 - On a pending approval: **⏎ allow**, **⎋ deny**, or type a deny reason first
-- **Right-click the menu-bar icon** → Settings, Hide island, Quit
+- **⚙ in the island header** opens Settings; right-clicking the menu-bar icon
+  also gets you Settings, Hide island and Quit
 
 **Windows** — the bar sits top-centre:
 
@@ -183,7 +185,7 @@ and the Startup shortcut.
 
 ### Touch Bar (optional, macOS with a Touch Bar)
 
-On Touch Bar MacBooks, enable **Settings → Surfaces → Show in Touch Bar**. A
+On Touch Bar MacBooks, enable **Settings → Surfaces → Touch Bar**. A
 small item sits in the Control Strip — `✳ 3` while sessions run, `⚠ 1` when one
 needs you — and tapping it expands to the waiting session with **Allow / Deny**
 right on the bar, so you can approve without your hands leaving the keyboard.
@@ -196,8 +198,8 @@ MacBook Pros only.
 
 ### Floating pet (optional, both platforms)
 
-Prefer a small companion to a bar? Enable **Settings → Surfaces → Show
-floating pet**: a draggable sprite you can park anywhere on screen. It shows
+Prefer a small companion to a bar? Enable **Settings → Surfaces → Floating
+pet**: a draggable sprite you can park anywhere on screen. It shows
 the session that matters most — green while working, orange with a count badge
 when something needs you — and clicking it opens a compact card with just that
 session, including Allow/Deny.
@@ -206,6 +208,33 @@ The pet and the island are **independent**: run either, both, or neither
 (the menu-bar/tray icon is always there as a fallback). So one person can live
 in the notch and another can use only the pet. Its position is remembered;
 "Reset pet position" puts it back if it ends up off-screen.
+
+### Agents without hooks (macOS)
+
+Hooks are what make approvals possible, but they need the installer to have
+run — and a hook that breaks does so silently, leaving an empty board that
+looks like a broken app. So the island also finds agents the way the OS sees
+them: `ps` for terminal-attached `claude` / `codex` / `gemini` / `opencode`
+processes, and one batched `lsof` for each one's working directory and open
+transcript.
+
+Sessions found this way are marked **`no hooks`** and are read-only — no
+Allow/Deny, because there is no hook holding the agent open to answer. They
+never overwrite a session a hook owns, and they aren't saved to disk.
+
+The more useful half is the warning: **Settings → Integrations** lists any
+agent running *right now* with no hook events arriving. A config-file check
+can pass while hooks still fail to fire; this is the live signal that they do.
+
+Turn it off with **Settings → Integrations → Detect agents without hooks**.
+To see exactly what it finds:
+
+```bash
+ISLAND_DISCOVERY_DUMP=1 .build/debug/AIIsland
+```
+
+Windows doesn't have this — Win32 gives no cheap way to read another
+process's working directory, and WSL sessions are invisible to it.
 
 **Both:** a session needing input turns orange, plays a sound and pops the
 board open. Settings has a **hook health** panel that tells you, per agent,
@@ -231,7 +260,7 @@ needed.
    ```bash
    python3 -c "import secrets; print('ai-island-'+secrets.token_hex(6))"
    ```
-2. **Settings → Phone / watch alerts** → paste it into **Topic**
+2. **Settings → Phone & Watch** → paste it into **Topic**
 3. Install the **ntfy** app on your phone → **+** → Subscribe to the *same*
    topic
 4. Click **Send test push** — your phone should buzz
@@ -297,6 +326,8 @@ Codex Desktop ─┐                            session board UI
 Antigravity   ─┴── session files ──watchers──▶       │
                                      decision ◀── Allow / Deny
                                 (held HTTP response → adapter stdout → agent)
+
+any agent without hooks ── ps + lsof ──▶ read-only "no hooks" rows (macOS)
 ```
 
 Hook adapters block on the HTTP call; the app holds the response open until you
@@ -335,7 +366,8 @@ for Codex Desktop it flags a tool call that has sat without output for 45s
 
 | Symptom | Check |
 |---|---|
-| No sessions appear | Settings → **Hook health**. Then `~/Library/Logs/AIIsland/adapter.log` (macOS) or `%USERPROFILE%\.aiisland\adapter.log` (Windows) |
+| No sessions appear | Settings → **Integrations → Hook health**. Then `~/Library/Logs/AIIsland/adapter.log` (macOS) or `%USERPROFILE%\.aiisland\adapter.log` (Windows) |
+| Rows say **`no hooks`** | The agent is running but its hooks aren't reaching us — re-run the installer. Those rows can't be approved from the island |
 | Codex CLI hooks do nothing | Run `/hooks` in Codex and trust them; confirm `[features] hooks = true` in `~/.codex/config.toml` |
 | Phone gets nothing | Topic mismatch is the usual cause (case-sensitive). App log shows `ntfy push HTTP 200` when the send succeeded — then it's phone-side |
 | Alerts arrive without buttons | "Allow approving from the phone" is off |
@@ -343,10 +375,18 @@ for Codex Desktop it flags a tool call that has sat without output for 45s
 | Windows: no tray icon | `pip install pystray pillow`, restart. Settings is still on the panel's ⚙ button |
 
 Run the full regression suite (macOS) any time — it boots a sandboxed instance
-on its own port and asserts 27 behaviours end to end:
+on its own port and asserts 34 behaviours end to end:
 
 ```bash
 scripts/smoke-test.sh
+```
+
+Other handles for debugging:
+
+```bash
+curl http://127.0.0.1:43117/sessions        # current board as JSON
+kill -USR1 $(pgrep -f AIIsland.app/Contents/MacOS/AIIsland)   # toggle the panel
+ISLAND_DISCOVERY_DUMP=1 .build/debug/AIIsland                 # what discovery sees
 ```
 
 ---
@@ -366,6 +406,9 @@ scripts/smoke-test.sh
   (macOS) or a code-signing certificate (Windows).
 - **Windows uses tkinter**, so it's close to but not pixel-identical with the
   SwiftUI island — no translucency or spring animations.
+- **Hookless detection is macOS-only and terminal-only.** It can't see agents
+  running inside a desktop app, over SSH, or in WSL, and Windows lacks it
+  entirely (no cheap way to read another process's working directory).
 - Hook contracts change between agent versions. Adapters fail loud into their
   log rather than dropping events silently.
 
