@@ -252,16 +252,31 @@ final class DiscoveryWatcher {
         UserDefaults.standard.object(forKey: "processDiscovery") as? Bool ?? true
     }
 
+    // Every poll spawns ps and lsof, so a fixed fast cadence pays that cost
+    // forever even on a machine where nothing has changed for an hour. Stay
+    // fast while the picture is moving, back off once it settles. (Idea from
+    // FunplayAI/EchoIsland's scan-loop notes; their numbers are 3s/15s too.)
+    private static let activeInterval: TimeInterval = 3
+    private static let idleInterval: TimeInterval = 15
+    /// Consecutive identical scans before backing off.
+    private static let settleAfter = 4
+
     private let store: EventStore
     private let queue = DispatchQueue(label: "ai-island.discovery", qos: .utility)
     private var timer: Timer?
-    private var scanning = false
+    private var interval: TimeInterval = DiscoveryWatcher.activeInterval
+    private var unchanged = 0
+    private var lastSignature: Set<String> = []
 
     init(store: EventStore) { self.store = store }
 
-    func start() {
-        tick()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+    func start() { tick() }
+
+    /// Scheduled after each scan completes rather than on a repeating timer,
+    /// so a slow ps can never stack scans on top of each other.
+    private func scheduleNext() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             self?.tick()
         }
     }
@@ -269,17 +284,35 @@ final class DiscoveryWatcher {
     private func tick() {
         guard Self.enabled else {
             store.applyDiscovery([])
+            interval = Self.idleInterval   // nothing to scan; just keep a pulse
+            scheduleNext()
             return
         }
-        guard !scanning else { return }   // a slow ps must not stack up
-        scanning = true
         queue.async { [weak self] in
             let found = ProcessDiscovery.scan()
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.scanning = false
                 self.store.applyDiscovery(found)
+                self.adjustCadence(found)
+                self.scheduleNext()
             }
+        }
+    }
+
+    private func adjustCadence(_ found: [DiscoveredAgent]) {
+        // Busy-ness is part of the signature: a transcript being written keeps
+        // the cadence fast for as long as the agent is actually working.
+        let signature = Set(found.map { "\($0.kind.rawValue):\($0.pid):\($0.looksBusy)" })
+        if signature == lastSignature {
+            unchanged += 1
+        } else {
+            unchanged = 0
+            lastSignature = signature
+        }
+        let next = unchanged >= Self.settleAfter ? Self.idleInterval : Self.activeInterval
+        if next != interval {
+            Log.info("discovery cadence → \(Int(next))s")
+            interval = next
         }
     }
 }

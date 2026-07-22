@@ -249,6 +249,10 @@ The more useful half is the warning: **Settings → Integrations** lists any
 agent running *right now* with no hook events arriving. A config-file check
 can pass while hooks still fail to fire; this is the live signal that they do.
 
+Scanning is adaptive — every ~3s while processes are appearing and
+disappearing, backing off to ~15s once the picture settles (~30s on Windows,
+where each poll shells out to PowerShell).
+
 Turn it off with **Settings → Integrations → Detect agents without hooks**.
 To see exactly what it finds:
 

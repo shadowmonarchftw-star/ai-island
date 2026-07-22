@@ -249,7 +249,11 @@ def parse_process_table(text):
 class HooklessWatcher(threading.Thread):
     """Flags agents that are running while none of their hooks reach us."""
 
-    POLL = 10
+    # Each poll shells out to PowerShell, which is not free. Stay responsive
+    # while processes are coming and going, back off once nothing moves.
+    ACTIVE_POLL = 10
+    IDLE_POLL = 30
+    SETTLE_AFTER = 4        # consecutive identical scans before backing off
     # An agent whose hooks work announces itself almost immediately (Claude and
     # Codex both fire a session hook on start), so silence past this window is
     # a real signal rather than an agent someone left open without typing.
@@ -260,18 +264,33 @@ class HooklessWatcher(threading.Thread):
         self.store = store
         self._lister = lister or list_agent_processes
         self._first_seen = {}      # (agent, pid) -> when we first saw it
+        self.interval = self.ACTIVE_POLL
+        self._unchanged = 0
+        self._last_scan = None     # None, so the first scan always counts
 
     def run(self):
         while True:
-            time.sleep(self.POLL)
+            time.sleep(self.interval)
             try:
                 self.poll()
             except Exception as e:
                 log(f"hookless watcher error: {e}")
 
+    def _adjust_cadence(self, found):
+        if found == self._last_scan:
+            self._unchanged += 1
+        else:
+            self._unchanged = 0
+            self._last_scan = set(found)
+        nxt = self.IDLE_POLL if self._unchanged >= self.SETTLE_AFTER else self.ACTIVE_POLL
+        if nxt != self.interval:
+            log(f"hookless cadence -> {nxt}s")
+            self.interval = nxt
+
     def poll(self, now=None):
         now = now or time.time()
         found = self._lister()
+        self._adjust_cadence(found)
         # Forget processes that exited, so a recycled pid restarts the clock.
         self._first_seen = {k: v for k, v in self._first_seen.items() if k in found}
         for key in found:
