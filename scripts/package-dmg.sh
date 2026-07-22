@@ -30,6 +30,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/adapters" "$APP/Contents
 cp "$BIN" "$APP/Contents/MacOS/AIIsland"
 cp "$REPO_DIR/adapters/"adapter-*.sh "$APP/Contents/Resources/adapters/"
 cp "$REPO_DIR/scripts/install-hooks.sh" "$APP/Contents/Resources/scripts/"
+if [ ! -f "$REPO_DIR/Resources/AppIcon.icns" ]; then
+  swift "$REPO_DIR/scripts/make-icon.swift" >/dev/null
+fi
+cp "$REPO_DIR/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 chmod +x "$APP/Contents/Resources/adapters/"*.sh "$APP/Contents/Resources/scripts/"*.sh
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -40,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleExecutable</key><string>AIIsland</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleName</key><string>AI Island</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VER</string>
     <key>CFBundleVersion</key><string>1</string>
