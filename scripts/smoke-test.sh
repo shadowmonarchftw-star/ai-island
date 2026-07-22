@@ -155,6 +155,10 @@ EOF
 sleep 8
 assert_json "T13b codex stall nudge" "d.get('status')=='waiting' and 'approval in Codex' in (d.get('activity') or '')" \
   "$(sess aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
+# The tool name is the only detail available — Codex Desktop records nothing
+# about the approval itself — so the nudge must carry it.
+assert_json "T13b2 nudge names the pending tool" "'shell' in (d.get('activity') or '')" \
+  "$(sess aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)"
 cat >> "$TMP/codex/2026/01/01/rollout-2026-01-01T00-00-00-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl" <<'EOF'
 {"timestamp":"2026-01-01T00:01:20Z","type":"response_item","payload":{"type":"function_call_output"}}
 EOF

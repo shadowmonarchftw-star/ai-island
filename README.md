@@ -424,7 +424,7 @@ for Codex Desktop it flags a tool call that has sat without output for 45s
 | Windows: no tray icon | `pip install pystray pillow`, restart. Settings is still on the panel's ⚙ button |
 
 Run the full regression suite (macOS) any time — it boots a sandboxed instance
-on its own port and asserts 34 behaviours end to end:
+on its own port and asserts 35 behaviours end to end:
 
 ```bash
 scripts/smoke-test.sh

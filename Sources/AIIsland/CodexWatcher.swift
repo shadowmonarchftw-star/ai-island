@@ -20,6 +20,7 @@ final class CodexWatcher {
     static let stallSecs = TimeInterval(
         ProcessInfo.processInfo.environment["ISLAND_CODEX_STALL_SECS"].flatMap(Double.init) ?? 45)
     private var pendingCallAt: [String: Date] = [:]
+    private var pendingCallName: [String: String] = [:]
     private var stallFlagged: Set<String> = []
 
     init(store: EventStore, root: String? = nil) {
@@ -107,12 +108,18 @@ final class CodexWatcher {
         switch event.eventType {
         case .toolStart:
             pendingCallAt[sid] = Date()
+            // Remember which call is outstanding: naming it in the nudge is the
+            // only detail we can offer, since Codex Desktop records nothing
+            // about the approval itself.
+            pendingCallName[sid] = event.toolName
             clearStall(sid)
         case .toolEnd:
             pendingCallAt.removeValue(forKey: sid)
+            pendingCallName.removeValue(forKey: sid)
             clearStall(sid)
         case .notification where event.status == "done" || event.userPrompt != nil:
             pendingCallAt.removeValue(forKey: sid)
+            pendingCallName.removeValue(forKey: sid)
             clearStall(sid)
         default:
             break
@@ -134,9 +141,14 @@ final class CodexWatcher {
         for (sid, at) in pendingCallAt where !stallFlagged.contains(sid) {
             guard now.timeIntervalSince(at) > Self.stallSecs else { continue }
             stallFlagged.insert(sid)
+            // "May", not "needs": a slow tool call looks identical to one
+            // sitting behind an approval prompt, and Codex Desktop writes no
+            // approval event to tell them apart.
+            let named = pendingCallName[sid].map { "May need your approval in Codex: \($0)" }
             let e = AgentEvent(agent: .codex, sessionId: sid, eventType: .notification,
                                toolName: nil,
-                               toolInputSummary: "May need your approval in Codex (command pending)",
+                               toolInputSummary: named
+                                   ?? "May need your approval in Codex (command pending)",
                                cwd: nil, terminalPid: nil, timestamp: nil, status: "waiting",
                                sessionTitle: nil, userPrompt: nil, assistantReply: nil,
                                tasks: nil, origin: nil, agentPid: nil, questionOptions: nil)
