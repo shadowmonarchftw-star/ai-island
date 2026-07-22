@@ -1,4 +1,16 @@
+<div align="center">
+
+<img src="docs/icon.png" width="128" alt="AI Island icon">
+
 # AI Island
+
+**Every AI coding agent you're running, in one glance — and approve them without switching windows.**
+
+Claude Code · Codex (CLI + Desktop) · Gemini CLI · Antigravity (app + IDE) · Cursor · OpenCode
+
+macOS · Windows · local-only: no server, no account, no telemetry
+
+</div>
 
 A notch/menu-bar (macOS) and floating-bar (Windows) monitor for AI coding
 agents. One glance shows every live session — what it's working on, which step
@@ -6,10 +18,14 @@ of its plan it's on, and whether it's stuck waiting for you. When an agent asks
 permission, **Allow / Deny buttons appear on the island** (and optionally on
 your phone and watch), so you never have to hunt for the right terminal window.
 
-Everything runs locally: no server, no account, no telemetry.
+<div align="center">
 
-**Agents:** Claude Code · Codex (CLI + Desktop) · Gemini CLI · Antigravity
-(app + IDE) · Cursor · OpenCode
+<img src="docs/island.png" width="470" alt="The AI Island panel: three agent sessions, one mid-task with plan progress, one waiting on a permission request with Allow and Deny buttons, one finished.">
+
+<sub>Demo sessions. Rendered straight from the app's own views with
+<code>ISLAND_SHOT</code>, so it can't drift from the real UI.</sub>
+
+</div>
 
 ---
 
@@ -420,6 +436,8 @@ Other handles for debugging:
 curl http://127.0.0.1:43117/sessions        # current board as JSON
 kill -USR1 $(pgrep -f AIIsland.app/Contents/MacOS/AIIsland)   # toggle the panel
 ISLAND_DISCOVERY_DUMP=1 .build/debug/AIIsland                 # what discovery sees
+ISLAND_SHOT=docs/island.png .build/debug/AIIsland             # re-render the README image
+swift scripts/make-icon.swift                                 # re-render the app icon
 ```
 
 ---

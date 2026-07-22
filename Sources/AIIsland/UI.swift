@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// True only while ISLAND_SHOT renders the README image. ImageRenderer draws
+/// nothing for a ScrollView's contents and paints an AppKit TextField as a raw
+/// placeholder, so the two controls that use them fall back to static
+/// equivalents. Nothing else in the app reads this.
+private struct DocsRenderKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var docsRender: Bool {
+        get { self[DocsRenderKey.self] }
+        set { self[DocsRenderKey.self] = newValue }
+    }
+}
+
 // MARK: - Palette (dark card look, per reference screenshot)
 
 private enum Palette {
@@ -444,6 +457,7 @@ struct IslandPanelView: View {
     // MARK: Pending permission
 
     @State private var denyReason = ""
+    @Environment(\.docsRender) private var docsRender
 
     @ViewBuilder
     private func pendingView(session: Session, pending: PendingRequest) -> some View {
@@ -504,20 +518,38 @@ struct IslandPanelView: View {
                     .foregroundStyle(Palette.titleText)
             }
             if !pending.summary.isEmpty {
-                ScrollView(.vertical) {
-                    Text(pending.summary)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Palette.secondaryText)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                Group {
+                    if docsRender {
+                        Text(pending.summary)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Palette.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ScrollView(.vertical) {
+                            Text(pending.summary)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(Palette.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 80)
+                    }
                 }
-                .frame(maxHeight: 80)
                 .padding(6)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.35)))
             }
-            TextField("Deny reason (optional) — sent to the agent", text: $denyReason)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 10))
+            if docsRender {
+                Text("Deny reason (optional) — sent to the agent")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.tertiaryText)
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.06)))
+            } else {
+                TextField("Deny reason (optional) — sent to the agent", text: $denyReason)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 10))
+            }
             HStack(spacing: 8) {
                 Button {
                     store.resolve(requestID: pending.id, decision: .allow)

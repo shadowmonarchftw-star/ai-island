@@ -18,6 +18,10 @@ final class UsageMonitor: ObservableObject {
     private var timer: Timer?
     private let codexRoot = ("~/.codex/sessions" as NSString).expandingTildeInPath
 
+    /// Docs renderer only — lets ISLAND_SHOT populate the meters without a
+    /// keychain prompt or a network call. See main.swift.
+    func setUsageForRender(_ value: [AgentKind: [UsageWindow]]) { usage = value }
+
     func start() {
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in

@@ -216,6 +216,75 @@ if ProcessInfo.processInfo.environment["ISLAND_DISCOVERY_DUMP"] != nil {
     exit(0)
 }
 
+// Renders the real island views with demo sessions to a PNG for the README.
+// Rendering the actual SwiftUI components rather than mocking them means the
+// screenshot cannot drift away from what the app looks like — and it needs no
+// screen capture, so nothing from the user's desktop can leak into it.
+//   ISLAND_SHOT=docs/island.png .build/debug/AIIsland
+if let shotPath = ProcessInfo.processInfo.environment["ISLAND_SHOT"] {
+    _ = NSApplication.shared
+    let store = EventStore()
+    let usage = UsageMonitor()
+    usage.setUsageForRender([
+        .claudeCode: [UsageWindow(label: "5h", percent: 56, resetsAt: nil),
+                      UsageWindow(label: "7d", percent: 13, resetsAt: nil)],
+        .codex: [UsageWindow(label: "7d", percent: 31, resetsAt: nil)],
+    ])
+    func send(_ event: AgentEvent) { store.handle(event: event) { _, _ in } }
+
+    send(AgentEvent(agent: .claudeCode, sessionId: "demo-1", eventType: .sessionStart,
+                    cwd: "/Users/dev/billing-api", sessionTitle: "Fix invoice rounding",
+                    userPrompt: "invoices are off by a cent on multi-currency orders",
+                    origin: "warp"))
+    send(AgentEvent(agent: .claudeCode, sessionId: "demo-1", eventType: .toolStart,
+                    toolName: "Bash", toolInputSummary: "npm test -- rounding",
+                    cwd: "/Users/dev/billing-api",
+                    tasks: [TaskItem(subject: "Reproduce with a failing test", status: "done"),
+                            TaskItem(subject: "Fix the rounding helper", status: "in_progress"),
+                            TaskItem(subject: "Check the other currencies", status: "open")],
+                    origin: "warp"))
+
+    send(AgentEvent(agent: .codex, sessionId: "demo-2", eventType: .sessionStart,
+                    cwd: "/Users/dev/web-frontend",
+                    userPrompt: "ship the release branch", origin: "ghostty"))
+    send(AgentEvent(agent: .codex, sessionId: "demo-2", eventType: .permissionRequest,
+                    toolName: "Bash", toolInputSummary: "git push origin main --force",
+                    cwd: "/Users/dev/web-frontend", origin: "ghostty"))
+
+    send(AgentEvent(agent: .gemini, sessionId: "demo-3", eventType: .notification,
+                    cwd: "/Users/dev/data-pipeline", status: "done",
+                    assistantReply: "Backfill finished — 41,802 rows written, no errors.",
+                    origin: "iterm"))
+
+    // ImageRenderer is main-actor isolated; top-level code is not, but it does
+    // run on the main thread, so the assumption holds.
+    let rendered: (Data, Int, Int)? = MainActor.assumeIsolated {
+        let content = IslandPanelView(store: store, usageMonitor: usage)
+            .frame(width: 470)
+            .padding(10)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+            .environment(\.docsRender, true)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (png, rep.pixelsWide, rep.pixelsHigh)
+    }
+    guard let (png, w, h) = rendered else {
+        FileHandle.standardError.write(Data("render failed\n".utf8))
+        exit(1)
+    }
+    let url = URL(fileURLWithPath: shotPath)
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                             withIntermediateDirectories: true)
+    try! png.write(to: url)
+    print("wrote \(url.path) (\(w)x\(h))")
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
