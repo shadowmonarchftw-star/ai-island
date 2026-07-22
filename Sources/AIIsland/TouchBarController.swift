@@ -23,9 +23,17 @@ final class TouchBarController: NSObject {
     private let stripButton = NSButton(title: "", target: nil, action: nil)
     private var modalShown = false
     /// The system drops third-party Control Strip items whenever it re-lays
-    /// out the Touch Bar (app switches, wake from sleep, another app taking
-    /// the bar). Re-assert presence periodically so ours comes back.
+    /// out the Touch Bar. Re-asserting is a cross-process call into
+    /// TouchBarServer, so it is driven by the events that actually cause the
+    /// loss — app activation and wake — rather than by a fast poll. A 4s timer
+    /// here cost ~30% of a core in TouchBarServer around the clock.
     private var keepAlive: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var lastAssert = Date.distantPast
+    /// Floor between re-asserts. App activations can arrive in bursts (an app
+    /// launching activates several times); without this they would reproduce
+    /// the very churn this change removes.
+    private static let assertInterval: TimeInterval = 3
 
     init(store: EventStore) {
         self.store = store
@@ -50,27 +58,61 @@ final class TouchBarController: NSObject {
         stripButton.action = #selector(stripTapped)
         item.view = stripButton
         stripItem = item
+        Log.info("touch bar: installing control strip item")
         PrivateDFR.shared.addSystemTrayItem(item)
         PrivateDFR.shared.setControlStripPresence(stripIdentifier.rawValue, visible: true)
         startKeepAlive()
         refresh()
     }
 
+    /// Re-adding is how the item reappears after the system has discarded it;
+    /// presence alone is not always enough. Rate-limited.
+    private func reassert(force: Bool = false) {
+        guard Self.enabled, let item = stripItem, !modalShown else { return }
+        guard force || Date().timeIntervalSince(lastAssert) >= Self.assertInterval else { return }
+        lastAssert = Date()
+        PrivateDFR.shared.addSystemTrayItem(item)
+        PrivateDFR.shared.setControlStripPresence(stripIdentifier.rawValue, visible: true)
+    }
+
     private func startKeepAlive() {
-        keepAlive?.invalidate()
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            guard let self, Self.enabled, let item = self.stripItem, !self.modalShown else { return }
-            // Re-adding is how the item reappears after the system has
-            // discarded it; presence alone is not always enough.
-            PrivateDFR.shared.addSystemTrayItem(item)
-            PrivateDFR.shared.setControlStripPresence(self.stripIdentifier.rawValue, visible: true)
+        stopKeepAlive()
+        // Registration races the Control Strip's own layout at login/launch:
+        // a single add is silently dropped. The old 4s poll only worked
+        // because an early tick happened to land after layout settled. Re-add
+        // on a short decaying burst instead — same effect, five calls instead
+        // of one every four seconds forever.
+        for delay in [0.5, 1.5, 3.0, 6.0, 12.0, 25.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.reassert(force: true)
+            }
         }
+        // Switching apps is what drops the item — the case you originally hit.
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification,
+                     NSWorkspace.didWakeNotification] {
+            observers.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.reassert()
+            })
+        }
+        // Safety net for anything the notifications miss (another app taking
+        // the bar, a Control Strip re-layout with no activation change).
+        keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            self?.reassert(force: true)
+        }
+    }
+
+    private func stopKeepAlive() {
+        keepAlive?.invalidate()
+        keepAlive = nil
+        let ws = NSWorkspace.shared.notificationCenter
+        observers.forEach { ws.removeObserver($0) }
+        observers.removeAll()
     }
 
     private func remove() {
         dismissModal()
-        keepAlive?.invalidate()
-        keepAlive = nil
+        stopKeepAlive()
         guard let item = stripItem else { return }
         PrivateDFR.shared.setControlStripPresence(stripIdentifier.rawValue, visible: false)
         PrivateDFR.shared.removeSystemTrayItem(item)
