@@ -246,7 +246,13 @@ final class EventStore: ObservableObject {
 
         let unhooked = found.filter { !hookOwned($0) }
         let liveIDs = Set(unhooked.map { Self.observedID($0) })
-        sessions.removeAll { $0.observed && !liveIDs.contains($0.id) }
+        // Any mutation of a @Published array fires objectWillChange, even one
+        // that changes nothing — and every fire relayouts the whole island.
+        // This runs every 3s, so it must not touch `sessions` unless something
+        // genuinely moved. (Unconditional writes here cost ~10% of a core.)
+        if sessions.contains(where: { $0.observed && !liveIDs.contains($0.id) }) {
+            sessions.removeAll { $0.observed && !liveIDs.contains($0.id) }
+        }
 
         for d in unhooked {
             let key = Self.observedID(d)
@@ -254,9 +260,14 @@ final class EventStore: ObservableObject {
             let activity = d.lastWrite ?? Date()
             let status: SessionStatus = d.looksBusy ? .working : .idle
             if let idx = sessions.firstIndex(where: { $0.id == key }) {
-                sessions[idx].status = status
-                sessions[idx].lastActivity = activity
-                if let cwd = d.cwd, !cwd.isEmpty { sessions[idx].cwd = cwd }
+                if sessions[idx].status != status { sessions[idx].status = status }
+                // Sub-second drift isn't worth a relayout; the label shows minutes.
+                if abs(sessions[idx].lastActivity.timeIntervalSince(activity)) > 1 {
+                    sessions[idx].lastActivity = activity
+                }
+                if let cwd = d.cwd, !cwd.isEmpty, sessions[idx].cwd != cwd {
+                    sessions[idx].cwd = cwd
+                }
             } else {
                 sessions.append(Session(
                     id: key, agent: d.kind, sessionId: "proc-\(d.pid)",

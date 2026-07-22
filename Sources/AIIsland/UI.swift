@@ -619,24 +619,39 @@ struct PixelSpriteView: View {
     let status: SessionStatus
 
     private static let cols = 7, rows = 5
+    private static let tick: TimeInterval = 0.45
+    /// A shared phase for every sprite on screen. `.periodic(from: .now)`
+    /// starts each view's schedule whenever that view happened to be created,
+    /// so N sprites redraw at N different moments — N Core Animation commits
+    /// per cycle, each a round-trip to WindowServer, instead of one.
+    private static let epoch = Date(timeIntervalSinceReferenceDate: 0)
+
+    private var animates: Bool { status == .working || status == .waiting }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.45)) { context in
-            let frame = status == .working || status == .waiting
-                ? Int(context.date.timeIntervalSince1970 / 0.45) % 2
-                : 0
-            Canvas { ctx, size in
-                let cell = min(size.width / CGFloat(Self.cols), size.height / CGFloat(Self.rows))
-                let pattern = Self.pattern(seed: seed, frame: frame)
-                let color = spriteColor
-                let xOff = (size.width - cell * CGFloat(Self.cols)) / 2
-                for r in 0..<Self.rows {
-                    for c in 0..<Self.cols where pattern[r][c] {
-                        let rect = CGRect(x: xOff + CGFloat(c) * cell,
-                                          y: CGFloat(r) * cell,
-                                          width: cell - 1, height: cell - 1)
-                        ctx.fill(Path(rect), with: .color(color))
-                    }
+        if animates {
+            TimelineView(.periodic(from: Self.epoch, by: Self.tick)) { context in
+                canvas(frame: Int(context.date.timeIntervalSinceReferenceDate / Self.tick) % 2)
+            }
+        } else {
+            // Idle and done sprites are frozen on frame 0 — running a timeline
+            // for them redrew the same pixels several times a second.
+            canvas(frame: 0)
+        }
+    }
+
+    private func canvas(frame: Int) -> some View {
+        Canvas { ctx, size in
+            let cell = min(size.width / CGFloat(Self.cols), size.height / CGFloat(Self.rows))
+            let pattern = Self.pattern(seed: seed, frame: frame)
+            let color = spriteColor
+            let xOff = (size.width - cell * CGFloat(Self.cols)) / 2
+            for r in 0..<Self.rows {
+                for c in 0..<Self.cols where pattern[r][c] {
+                    let rect = CGRect(x: xOff + CGFloat(c) * cell,
+                                      y: CGFloat(r) * cell,
+                                      width: cell - 1, height: cell - 1)
+                    ctx.fill(Path(rect), with: .color(color))
                 }
             }
         }
