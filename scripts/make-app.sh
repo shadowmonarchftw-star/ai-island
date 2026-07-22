@@ -52,11 +52,27 @@ if [ "${1:-}" = "--install-login" ]; then
     <key>ProgramArguments</key>
     <array><string>$APP/Contents/MacOS/AIIsland</string></array>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><false/>
+    <!-- Restart only on abnormal exit. A crash or a kill brings the island
+         back; quitting from the menu, or the single-instance guard standing
+         down for an already-running copy, both exit 0 and stay quit. Without
+         this an agent hook can hit a dead island and silently fall back to a
+         terminal prompt, which looks like the island "missing" a request. -->
+    <key>KeepAlive</key>
+    <dict><key>SuccessfulExit</key><false/></dict>
+    <key>ThrottleInterval</key><integer>10</integer>
+    <key>StandardOutPath</key><string>$HOME/Library/Logs/AIIsland/launchd.log</string>
+    <key>StandardErrorPath</key><string>$HOME/Library/Logs/AIIsland/launchd.log</string>
 </dict>
 </plist>
 PLIST
+  mkdir -p "$HOME/Library/Logs/AIIsland"
   launchctl unload "$PLIST_PATH" 2>/dev/null || true
+  # launchd has to own the process, or KeepAlive is useless: a copy started by
+  # hand (Finder, `open`) already holds the port, so launchd's copy hits the
+  # single-instance guard, exits 0, and launchd records a clean exit and never
+  # restarts anything. Clear strays first, then let launchd start it.
+  pkill -f "AIIsland.app/Contents/MacOS/AIIsland" 2>/dev/null || true
+  sleep 1
   launchctl load "$PLIST_PATH"
-  echo "Installed LaunchAgent: $PLIST_PATH (starts at login, started now)"
+  echo "Installed LaunchAgent: $PLIST_PATH (starts at login, restarts on crash)"
 fi

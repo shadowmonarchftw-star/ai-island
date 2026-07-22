@@ -1,0 +1,91 @@
+#!/bin/bash
+# One place to start, stop and inspect AI Island.
+#
+#   scripts/island status      is it running, and is it answering?
+#   scripts/island start       launch it (via launchd if installed)
+#   scripts/island stop        stop it and keep it stopped
+#   scripts/island restart
+#   scripts/island logs        follow the app log
+#   scripts/island install     LaunchAgent: start at login, restart on crash
+#   scripts/island uninstall   remove the LaunchAgent
+set -uo pipefail
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$REPO/dist/AIIsland.app"
+BIN="$APP/Contents/MacOS/AIIsland"
+LABEL="local.ai-island"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG="$HOME/Library/Logs/AIIsland/app.log"
+PORT="${ISLAND_PORT:-43117}"
+DOMAIN="gui/$(id -u)"
+
+running_pid() { pgrep -f "AIIsland.app/Contents/MacOS/AIIsland" | head -1; }
+answers()     { curl -s -m 2 "http://127.0.0.1:$PORT/health" 2>/dev/null; }
+managed()     { [ -f "$PLIST" ]; }
+
+# launchctl gained bootstrap/bootout in 10.11 but load/unload still works;
+# try the modern spelling first and fall back rather than failing outright.
+lc_load()   { launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || launchctl load "$PLIST" 2>/dev/null; }
+lc_unload() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null; }
+
+cmd_status() {
+  local pid health
+  pid=$(running_pid)
+  health=$(answers)
+  if [ -n "$pid" ]; then echo "process : running (pid $pid)"
+  else                   echo "process : NOT running"; fi
+  if [ -n "$health" ]; then echo "server  : answering on 127.0.0.1:$PORT"
+  else                      echo "server  : NOT answering on 127.0.0.1:$PORT"; fi
+  if managed; then
+    echo "launchd : installed ($PLIST)"
+    launchctl list 2>/dev/null | awk -v l="$LABEL" '$3==l {print "          last exit " $2 ", pid " $1}'
+  else
+    echo "launchd : not installed (run: scripts/island install)"
+  fi
+  [ -f "$REPO/VERSION" ] && echo "version : $(cat "$REPO/VERSION")"
+  # A dead island is invisible to you but not to the agents — they log it.
+  if [ -f "$HOME/Library/Logs/AIIsland/adapter.log" ]; then
+    local misses
+    misses=$(grep -c "unreachable on port" "$HOME/Library/Logs/AIIsland/adapter.log" 2>/dev/null || echo 0)
+    echo "missed  : $misses hook calls have hit a dead island (all time)"
+  fi
+}
+
+cmd_start() {
+  [ -x "$BIN" ] || { echo "no app at $APP — run scripts/make-app.sh first"; exit 1; }
+  if [ -n "$(answers)" ]; then echo "already running"; cmd_status; return; fi
+  if managed; then lc_load; launchctl kickstart -k "$DOMAIN/$LABEL" 2>/dev/null; else open "$APP"; fi
+  for _ in $(seq 1 40); do [ -n "$(answers)" ] && break; sleep 0.25; done
+  cmd_status
+}
+
+cmd_stop() {
+  # Unload first: with KeepAlive, killing a managed process just makes
+  # launchd start it again.
+  managed && lc_unload
+  pkill -f "AIIsland.app/Contents/MacOS/AIIsland" 2>/dev/null
+  for _ in $(seq 1 20); do [ -z "$(running_pid)" ] && break; sleep 0.25; done
+  [ -z "$(running_pid)" ] && echo "stopped" || echo "still running — try: pkill -9 -f AIIsland"
+}
+
+cmd_install() {
+  [ -x "$BIN" ] || { echo "no app at $APP — run scripts/make-app.sh first"; exit 1; }
+  "$REPO/scripts/make-app.sh" --install-login
+}
+
+cmd_uninstall() {
+  managed || { echo "not installed"; return; }
+  lc_unload
+  rm -f "$PLIST"
+  echo "removed $PLIST (the app itself is untouched)"
+}
+
+case "${1:-status}" in
+  status)    cmd_status ;;
+  start)     cmd_start ;;
+  stop)      cmd_stop ;;
+  restart)   cmd_stop; cmd_start ;;
+  logs)      tail -f "$LOG" ;;
+  install)   cmd_install ;;
+  uninstall) cmd_uninstall ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

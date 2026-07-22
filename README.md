@@ -101,6 +101,29 @@ scripts/make-app.sh --install-login  # optional: start at login
   It reads your existing Claude login token, never logs it, and only talks to
   Anthropic's own usage endpoint. Deny it and everything else still works.
 
+### Keeping it running
+
+A dead island is invisible to you but not to your agents — their hooks fail
+and they quietly fall back to terminal prompts, so it looks like the island
+"missed" a request. Install the LaunchAgent so macOS starts it at login and
+restarts it if it ever dies:
+
+```bash
+scripts/island install
+```
+
+Quitting deliberately (menu → Quit, or `scripts/island stop`) stays quit —
+only an abnormal exit is restarted.
+
+`scripts/island` is also the answer to "is it even running?":
+
+```bash
+scripts/island status     # process, server, launchd, and how many hook calls have hit a dead island
+scripts/island start | stop | restart
+scripts/island logs       # follow the app log
+scripts/island uninstall  # remove the LaunchAgent, keep the app
+```
+
 **Uninstall:** `scripts/install-hooks.sh --uninstall`, then delete the app.
 Configs restore from the `.bak` files the installer left beside them.
 
@@ -366,6 +389,7 @@ for Codex Desktop it flags a tool call that has sat without output for 45s
 
 | Symptom | Check |
 |---|---|
+| Nothing works at all | `scripts/island status` — the island may simply not be running. `scripts/island install` stops that recurring |
 | No sessions appear | Settings → **Integrations → Hook health**. Then `~/Library/Logs/AIIsland/adapter.log` (macOS) or `%USERPROFILE%\.aiisland\adapter.log` (Windows) |
 | Rows say **`no hooks`** | The agent is running but its hooks aren't reaching us — re-run the installer. Those rows can't be approved from the island |
 | Codex CLI hooks do nothing | Run `/hooks` in Codex and trust them; confirm `[features] hooks = true` in `~/.codex/config.toml` |
