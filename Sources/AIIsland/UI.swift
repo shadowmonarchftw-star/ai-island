@@ -39,6 +39,9 @@ private enum Palette {
 struct IslandPanelView: View {
     @ObservedObject var store: EventStore
     @ObservedObject var usageMonitor: UsageMonitor
+    /// When embedded in the unified funnel, the funnel draws the background and
+    /// owns the width — the panel contributes only its content.
+    var embedded = false
     @State private var expandedSessionID: String?
     @State private var renamingSessionID: String?
     @State private var renameText = ""
@@ -61,10 +64,14 @@ struct IslandPanelView: View {
         }
         .padding(14)
         .frame(width: 480)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(embedded ? nil : AnyView(
+            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.card)
+        ))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(.white.opacity(0.07))
+            embedded ? nil : AnyView(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(.white.opacity(0.07))
+            )
         )
         .environment(\.colorScheme, .dark)
     }

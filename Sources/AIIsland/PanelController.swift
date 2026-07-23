@@ -186,6 +186,30 @@ final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+// MARK: - Unified island silhouette
+
+/// One continuous surface hanging from the top edge: a full-width flush top
+/// (so the strip beside the physical notch is black too and the whole thing
+/// reads as attached), squared where it meets the screen edge, rounded at the
+/// bottom. The notch merges invisibly because everything around it is black.
+struct IslandSurface: Shape {
+    var bottomRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        let br = min(bottomRadius, w / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: 0))                                     // flush top-left, at the screen edge
+        p.addLine(to: CGPoint(x: w, y: 0))                                  // full-width top edge
+        p.addLine(to: CGPoint(x: w, y: h - br))                            // right edge down
+        p.addQuadCurve(to: CGPoint(x: w - br, y: h), control: CGPoint(x: w, y: h))
+        p.addLine(to: CGPoint(x: br, y: h))                                 // bottom edge
+        p.addQuadCurve(to: CGPoint(x: 0, y: h - br), control: CGPoint(x: 0, y: h))
+        p.closeSubpath()
+        return p
+    }
+}
+
 // MARK: - Root view: bar + optional expanded list
 
 struct NotchRootView: View {
@@ -211,23 +235,25 @@ struct NotchRootView: View {
     static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
     static let popSpring = Animation.spring(response: 0.3, dampingFraction: 0.5)
 
+    /// Vertical span of the shoulder flare between notch and body.
+    static let shoulder: CGFloat = 18
+
     var body: some View {
         let m = metrics
-        VStack(spacing: 0) {
-            notchBar(m)
-                .scaleEffect(barScale, anchor: .top)
-                .animation(Self.popSpring, value: state.popping)
-                .animation(Self.openSpring, value: hovering)
+        Group {
             if state.expanded {
-                IslandPanelView(store: store, usageMonitor: usageMonitor)
-                    .padding(.top, 6)
-                    // Springy grow on open; plain fast fade on close because
-                    // the window shrinks instantly and would clip a long
-                    // removal animation.
+                expandedIsland(m)
+                    // Unfurl from the notch: the shape scales up from its top
+                    // center as one piece, rather than a card appearing below.
                     .transition(.asymmetric(
-                        insertion: .scale(scale: 0.92, anchor: .top).combined(with: .opacity),
+                        insertion: .scale(scale: 0.82, anchor: .top).combined(with: .opacity),
                         removal: .opacity
                     ))
+            } else {
+                notchBar(m)
+                    .scaleEffect(barScale, anchor: .top)
+                    .animation(Self.popSpring, value: state.popping)
+                    .animation(Self.openSpring, value: hovering)
             }
         }
         .fixedSize()
@@ -237,6 +263,24 @@ struct NotchRootView: View {
         }
         .animation(Self.openSpring, value: state.expanded)
         .environment(\.colorScheme, .dark)
+    }
+
+    /// The one continuous surface: notch-width flush top flaring into the
+    /// session-list body, a single black shape with the panel content inside.
+    private func expandedIsland(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
+        ZStack(alignment: .top) {
+            IslandSurface(bottomRadius: 18)
+                .fill(.black)
+                .overlay(
+                    IslandSurface(bottomRadius: 18).stroke(.white.opacity(0.06), lineWidth: 1)
+                )
+            VStack(spacing: 0) {
+                // Clear the notch / menu-bar strip so content sits below it.
+                Color.clear.frame(height: m.barHeight + 4)
+                IslandPanelView(store: store, usageMonitor: usageMonitor, embedded: true)
+            }
+        }
+        .frame(width: max(m.notchWidth, 480))
     }
 
     private var barScale: CGFloat {

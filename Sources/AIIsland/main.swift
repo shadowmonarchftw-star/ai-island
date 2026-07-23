@@ -259,10 +259,19 @@ if let shotPath = ProcessInfo.processInfo.environment["ISLAND_SHOT"] {
     // ImageRenderer is main-actor isolated; top-level code is not, but it does
     // run on the main thread, so the assumption holds.
     let rendered: (Data, Int, Int)? = MainActor.assumeIsolated {
-        let content = IslandPanelView(store: store, usageMonitor: usage)
-            .frame(width: 470)
-            .padding(10)
-            .background(Color.black)
+        let island = ZStack(alignment: .top) {
+            IslandSurface(bottomRadius: 18)
+                .fill(.black)
+                .overlay(IslandSurface(bottomRadius: 18).stroke(.white.opacity(0.06), lineWidth: 1))
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 42)
+                IslandPanelView(store: store, usageMonitor: usage, embedded: true)
+            }
+        }
+        .frame(width: 480)
+        let content = island
+            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+            .background(Color(white: 0.10))
             .environment(\.colorScheme, .dark)
             .environment(\.docsRender, true)
         let renderer = ImageRenderer(content: content)
