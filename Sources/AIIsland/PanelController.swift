@@ -193,18 +193,22 @@ final class KeyablePanel: NSPanel {
 /// reads as attached), squared where it meets the screen edge, rounded at the
 /// bottom. The notch merges invisibly because everything around it is black.
 struct IslandSurface: Shape {
+    var topRadius: CGFloat = 0
     var bottomRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
         let w = rect.width, h = rect.height
-        let br = min(bottomRadius, w / 2)
+        let tr = min(topRadius, w / 2), br = min(bottomRadius, w / 2)
         var p = Path()
-        p.move(to: CGPoint(x: 0, y: 0))                                     // flush top-left, at the screen edge
-        p.addLine(to: CGPoint(x: w, y: 0))                                  // full-width top edge
+        p.move(to: CGPoint(x: tr, y: 0))                                    // top edge, left of the corner
+        p.addLine(to: CGPoint(x: w - tr, y: 0))                            // full-width top edge
+        p.addQuadCurve(to: CGPoint(x: w, y: tr), control: CGPoint(x: w, y: 0))   // top-right corner
         p.addLine(to: CGPoint(x: w, y: h - br))                            // right edge down
         p.addQuadCurve(to: CGPoint(x: w - br, y: h), control: CGPoint(x: w, y: h))
         p.addLine(to: CGPoint(x: br, y: h))                                 // bottom edge
         p.addQuadCurve(to: CGPoint(x: 0, y: h - br), control: CGPoint(x: 0, y: h))
+        p.addLine(to: CGPoint(x: 0, y: tr))                                 // left edge up
+        p.addQuadCurve(to: CGPoint(x: tr, y: 0), control: CGPoint(x: 0, y: 0))   // top-left corner
         p.closeSubpath()
         return p
     }
@@ -269,14 +273,16 @@ struct NotchRootView: View {
     /// session-list body, a single black shape with the panel content inside.
     private func expandedIsland(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
         ZStack(alignment: .top) {
-            IslandSurface(bottomRadius: 18)
+            IslandSurface(topRadius: 14, bottomRadius: 18)
                 .fill(.black)
                 .overlay(
-                    IslandSurface(bottomRadius: 18).stroke(.white.opacity(0.06), lineWidth: 1)
+                    IslandSurface(topRadius: 14, bottomRadius: 18).stroke(.white.opacity(0.06), lineWidth: 1)
                 )
             VStack(spacing: 0) {
-                // Clear the notch / menu-bar strip so content sits below it.
-                Color.clear.frame(height: m.barHeight + 4)
+                // Clear the notch strip so content sits below it. The header's
+                // sides stay clear of the centered notch, so this can sit a
+                // little tighter than the full inset.
+                Color.clear.frame(height: max(m.barHeight - 8, 22))
                 IslandPanelView(store: store, usageMonitor: usageMonitor, embedded: true)
             }
         }

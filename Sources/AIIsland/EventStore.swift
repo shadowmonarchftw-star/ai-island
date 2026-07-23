@@ -397,6 +397,18 @@ final class EventStore: ObservableObject {
         }
     }
 
+    /// Finished sessions older than this are dropped even if their app is
+    /// still open. Desktop-app sessions can't be proven dead while the app
+    /// lives, so without this a done card lingers up to the 48h restore window.
+    /// Never applies to working/waiting sessions.
+    static let finishedTTL: TimeInterval = {
+        let fast = ProcessInfo.processInfo.environment["ISLAND_LIVENESS_FAST"] != nil
+        if let override = ProcessInfo.processInfo.environment["ISLAND_FINISHED_TTL"].flatMap(Double.init) {
+            return override
+        }
+        return fast ? 12 : 2 * 3600
+    }()
+
     private func evictDeadSessions(grace: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(.main))
         var removed = false
@@ -407,14 +419,23 @@ final class EventStore: ObservableObject {
             var dead = false
             if let pid = session.agentPid {
                 dead = kill(pid_t(pid), 0) != 0 && errno == ESRCH
+                if dead { Log.info("liveness: evicting \(session.id) (process gone)") }
             } else if idle > 300,   // host-app absence is a slow signal, not proof of death
                       let origin = session.origin,
                       [.codexDesktop, .antigravity, .antigravityIDE, .claudeDesktop].contains(origin),
                       let bundleID = origin.bundleID {
                 dead = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+                if dead { Log.info("liveness: evicting \(session.id) (host app closed)") }
+            }
+            // Age out finished sessions the liveness probe can't retire. Only
+            // done/idle — a live turn is never dropped no matter how long.
+            if !dead, session.pending == nil,
+               session.status == .done || session.status == .idle,
+               idle > Self.finishedTTL {
+                dead = true
+                Log.info("liveness: aging out finished session \(session.id) (idle \(Int(idle))s)")
             }
             if dead {
-                Log.info("liveness: evicting \(session.id) (process gone)")
                 session.pending?.respond(.none, nil)
                 sessions.removeAll { $0.id == session.id }
                 removed = true

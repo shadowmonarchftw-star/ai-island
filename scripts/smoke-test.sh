@@ -222,6 +222,17 @@ kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null
 launch
 assert_json "T22 persistence across restart" "d.get('user_prompt')=='remember me'" "$(sess keep1)"
 
+# A finished session with no live process is retired after the finished TTL
+# (12s in fast mode) even though nothing proves its host app is gone — the
+# case where done desktop-app cards used to linger for up to 48h.
+post '{"agent":"codex","session_id":"old1","event_type":"notification","cwd":"/tmp/old","status":"done","origin":"codex-desktop"}' > /dev/null
+# A working session must never be aged out, however long it sits.
+post '{"agent":"claude-code","session_id":"busy1","event_type":"tool_start","cwd":"/tmp/busy","tool_name":"Bash"}' > /dev/null
+GONE=0
+for _ in $(seq 1 18); do sleep 1; [ "$(sess old1)" = "{}" ] && { GONE=1; break; }; done
+[ "$GONE" = "1" ] && ok "T22b finished session ages out" || bad "T22b age-out" "old1 still present"
+assert_json "T22c working session never ages out" "d.get('status')=='working'" "$(sess busy1)"
+
 say "== Process discovery =="
 # Discovery reads host process state, so it is exercised through the dump mode
 # rather than the sandboxed instance. A stub named like an agent, on a real
