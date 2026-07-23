@@ -50,43 +50,45 @@ def round_rect(canvas, x1, y1, x2, y2, r=12, **kw):
     return canvas.create_polygon(pts, smooth=True, splinesteps=16, **kw)
 
 
-def sprite_pattern(seed, frame=0, cols=7, rows=5):
-    """Mirror-symmetric invader grid derived from the session id — same idea
-    (and same two-frame walk cycle) as the macOS PixelSpriteView."""
-    h = 5381
-    for ch in seed.encode():
-        h = (h * 33 + ch) & 0xFFFFFFFFFFFFFFFF
-    state = h or 0x9E3779B9
+# One hand-drawn creature per agent — a straight port of the macOS
+# AgentCreatures. "#" lit, "." empty; eyes are empty cells that read against
+# the dark card. 9 wide x 8 tall. Not anyone's trademarked mascot.
+_CREATURE_ART = {
+    "claude-code": [".#######.", "#########", "##..#..##", "##..#..##",
+                    "#########", "#########", "#########", ".#.#.#.#."],
+    "codex":       ["....#....", "..#####..", ".#######.", ".##.#.##.",
+                    ".#######.", ".#######.", ".#.#.#.#.", ".#.....#."],
+    "gemini":      [".##...##.", ".###.###.", ".#######.", ".#######.",
+                    ".##.#.##.", ".#######.", ".#.....#.", ".#.....#."],
+    "antigravity": ["..#####..", ".#######.", "##.###.##", ".#######.",
+                    ".#######.", "..#####..", ".........", ".#.#.#.#."],
+    "cursor":      ["#........", "##.......", "###......", "####.....",
+                    "#####....", "######...", "##.###...", "....##..."],
+    "opencode":    ["##.....##", "#.......#", "#.#####.#", "#.##.##.#",
+                    "#.#####.#", "#.#####.#", "#.......#", "##.....##"],
+}
+_CREATURE_TINT = {
+    "claude-code": "#f28c4d", "codex": "#739eff", "gemini": "#9e80fa",
+    "antigravity": "#40ccb8", "cursor": "#b3b8c7", "opencode": "#f2b84d",
+}
 
-    def nxt():
-        nonlocal state
-        state ^= (state << 13) & 0xFFFFFFFFFFFFFFFF
-        state ^= state >> 7
-        state ^= (state << 17) & 0xFFFFFFFFFFFFFFFF
-        return state & 1
 
-    grid = [[False] * cols for _ in range(rows)]
-    half = (cols + 1) // 2
-    for r in range(rows):
-        for c in range(half):
-            on = bool(nxt())
-            grid[r][c] = on
-            grid[r][cols - 1 - c] = on
-    if frame == 1:
-        for c in range(cols):
-            grid[rows - 1][c] = not grid[rows - 1][c]
-    return grid
+def creature_grid(agent):
+    rows = _CREATURE_ART.get(agent) or _CREATURE_ART["claude-code"]
+    return [[ch == "#" for ch in row] for row in rows]
 
 
 class Sprite(tk.Canvas):
-    """Animated pixel sprite. Moves while working/waiting, still otherwise."""
+    """Per-agent pixel creature. Bobs while working/waiting, still otherwise."""
 
-    def __init__(self, parent, seed, status, cell=4, bg=CARD):
-        self.cols, self.rows = 7, 5
-        super().__init__(parent, width=self.cols * cell, height=self.rows * cell,
+    def __init__(self, parent, agent, status, cell=4, bg=CARD, seed=""):
+        self.agent, self.status, self.cell = agent, status, cell
+        grid = creature_grid(agent)
+        self.rows, self.cols = len(grid), len(grid[0])
+        # Reserve one extra row of height for the bob.
+        super().__init__(parent, width=self.cols * cell, height=(self.rows + 1) * cell,
                          bg=bg, highlightthickness=0, bd=0)
-        self.seed, self.status, self.cell = seed, status, cell
-        self.frame = 0
+        self.bob = False
         self._job = None
         self.draw()
         if status in ("working", "waiting"):
@@ -95,24 +97,23 @@ class Sprite(tk.Canvas):
     def color(self):
         if self.status == "waiting":
             return ORANGE
-        if self.status in ("idle", "done"):
-            return "#6f7378" if self.status == "idle" else GREEN
-        return GREEN
+        return _CREATURE_TINT.get(self.agent, GREEN)
 
     def draw(self):
         self.delete("all")
-        grid = sprite_pattern(self.seed, self.frame, self.cols, self.rows)
+        grid = creature_grid(self.agent)
         col, c = self.color(), self.cell
+        y0 = c if self.bob else 0   # 1-cell lift on the bob frame
         for r in range(self.rows):
             for x in range(self.cols):
                 if grid[r][x]:
-                    self.create_rectangle(x * c, r * c, x * c + c - 1, r * c + c - 1,
+                    self.create_rectangle(x * c, y0 + r * c, x * c + c - 1, y0 + r * c + c - 1,
                                           fill=col, outline="")
 
     def _tick(self):
-        self.frame ^= 1
+        self.bob = not self.bob
         self.draw()
-        self._job = self.after(450, self._tick)
+        self._job = self.after(500, self._tick)
 
     def destroy(self):
         if self._job:

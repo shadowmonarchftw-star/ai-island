@@ -494,7 +494,8 @@ class App:
 
         top = tk.Frame(inner, bg=cbg)
         top.pack(fill="x")
-        kit.Sprite(top, key, s["status"], cell=4, bg=cbg).pack(side="left", padx=(0, 9))
+        kit.Sprite(top, s.get("agent", "claude-code"), s["status"], cell=4, bg=cbg,
+                   seed=key).pack(side="left", padx=(0, 9))
 
         titles = tk.Frame(top, bg=cbg)
         titles.pack(side="left", fill="x", expand=True)

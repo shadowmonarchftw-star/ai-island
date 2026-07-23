@@ -244,7 +244,8 @@ class Pet:
         cbg = kit.BG
         top = tk.Frame(frame, bg=cbg)
         top.pack(fill="x")
-        kit.Sprite(top, s["id"], s["status"], cell=3, bg=cbg).pack(side="left", padx=(0, 7))
+        kit.Sprite(top, s.get("agent", "claude-code"), s["status"], cell=3, bg=cbg,
+                   seed=s["id"]).pack(side="left", padx=(0, 7))
         tk.Label(top, text=s["label"][:26], bg=cbg, fg=kit.FG,
                  font=kit.font(10, "bold")).pack(side="left")
         kit.Badge(top, AGENT_NAMES.get(s["agent"], s["agent"]),
