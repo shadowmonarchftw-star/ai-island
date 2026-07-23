@@ -26,6 +26,7 @@ AGENT_NAMES = {
     "antigravity": "Antigravity",
     "cursor": "Cursor",
     "opencode": "OpenCode",
+    "grok": "Grok",
 }
 GEMINI_GATED = {"run_shell_command", "write_file", "replace"}
 ORIGIN_APPS = {

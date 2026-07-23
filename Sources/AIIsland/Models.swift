@@ -7,6 +7,7 @@ enum AgentKind: String, Codable, CaseIterable {
     case antigravity = "antigravity"
     case cursor = "cursor"
     case openCode = "opencode"
+    case grok = "grok"
 
     var displayName: String {
         switch self {
@@ -16,6 +17,7 @@ enum AgentKind: String, Codable, CaseIterable {
         case .antigravity: return "Antigravity"
         case .cursor: return "Cursor"
         case .openCode: return "OpenCode"
+        case .grok: return "Grok"
         }
     }
 
@@ -27,6 +29,7 @@ enum AgentKind: String, Codable, CaseIterable {
         case .antigravity: return "◒"
         case .cursor: return "▮"
         case .openCode: return "○"
+        case .grok: return "𝕏"
         }
     }
 }
@@ -175,7 +178,7 @@ func prettyModelName(_ raw: String) -> String {
     if id.hasPrefix("gpt") || id.hasPrefix("o1") || id.hasPrefix("o3") || id.hasPrefix("codex") {
         return raw.uppercased().replacingOccurrences(of: "CODEX-", with: "")
     }
-    if id.hasPrefix("gemini") {
+    if id.hasPrefix("gemini") || id.hasPrefix("grok") {
         return raw.split(separator: "-").map { $0.count <= 2 ? $0.uppercased() : $0.capitalized }
             .joined(separator: " ")
     }

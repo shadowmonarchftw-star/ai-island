@@ -6,7 +6,7 @@
 
 **Every AI coding agent you're running, in one glance — and approve them without switching windows.**
 
-Claude Code · Codex (CLI + Desktop) · Gemini CLI · Antigravity (app + IDE) · Cursor · OpenCode
+Claude Code · Codex (CLI + Desktop) · Gemini CLI · Antigravity (app + IDE) · Cursor · OpenCode · Grok CLI
 
 macOS · Windows · local-only: no server, no account, no telemetry
 
@@ -396,6 +396,7 @@ prompts. Set `AI_ISLAND_SKIP=1` on an agent process to keep it off the island.
 | Gemini CLI | `~/.gemini/settings.json` | `BeforeTool` → `{"decision": "allow"\|"deny"}` |
 | Cursor | `~/.cursor/hooks.json` (`version: 1`) | shell/MCP → `{"continue": true, "permission": …}` |
 | OpenCode | `~/.config/opencode/plugins/ai-island.js` | replies via OpenCode's `/permission/<id>/reply` |
+| Grok CLI | `~/.grok/hooks/ai-island.json` | monitor-only (always-approve — no decision hook) |
 | Codex Desktop | *watched:* `~/.codex/sessions/**/rollout-*.jsonl` | monitor-only |
 | Antigravity (+ IDE) | *watched:* `~/.gemini/antigravity*/brain/<id>/` | monitor-only |
 

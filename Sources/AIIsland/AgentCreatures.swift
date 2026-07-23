@@ -75,6 +75,17 @@ enum AgentCreatures {
             "#.......#",
             "##.....##",
         ],
+        // Grok — an X-cross critter with eyes (nods to xAI, pale slate).
+        .grok: [
+            "##.....##",
+            ".##...##.",
+            "..##.##..",
+            "...###...",
+            "..##.##..",
+            ".##.#.##.",
+            "##..#..##",
+            "#.......#",
+        ],
     ]
 
     /// Second frame: a subtle bob (shift the feet / bottom row) so working
@@ -102,6 +113,7 @@ enum AgentCreatures {
         case .antigravity:return Color(red: 0.25, green: 0.80, blue: 0.72)
         case .cursor:     return Color(red: 0.70, green: 0.72, blue: 0.78)
         case .openCode:   return Color(red: 0.95, green: 0.72, blue: 0.30)
+        case .grok:       return Color(red: 0.82, green: 0.84, blue: 0.90)
         }
     }
 }

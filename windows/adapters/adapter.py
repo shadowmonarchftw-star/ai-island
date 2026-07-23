@@ -54,7 +54,7 @@ TYPE_MAPS = {
     },
 }
 AGENT_ID = {"claude": "claude-code", "codex": "codex", "gemini": "gemini",
-            "cursor": "cursor"}
+            "cursor": "cursor", "grok": "grok"}
 
 
 def summary_of(tool_input):
@@ -112,7 +112,65 @@ def model_name(p):
     return None
 
 
+def build_event_grok(p):
+    """Grok CLI uses camelCase keys and snake_case event values, always-approve
+    (no permission hook), model in the session summary.json. Report-only."""
+    tmap = {"session_start": "session_start", "session_end": "session_end",
+            "pre_tool_use": "tool_start", "post_tool_use": "tool_end",
+            "user_prompt_submit": "notification", "notification": "notification",
+            "stop": "notification"}
+    hook = p.get("hookEventName", "")
+    if hook not in tmap:
+        return None, hook
+    ti = p.get("toolInput") or {}
+    summary = ""
+    for k in ("command", "file_path", "path", "pattern", "query", "url"):
+        v = ti.get(k)
+        if isinstance(v, str) and v:
+            summary = v[:300]
+            break
+    grok_home = os.environ.get("GROK_HOME") or os.path.expanduser("~/.grok")
+    model = None
+    tp = p.get("transcriptPath")
+    if tp:
+        try:
+            model = json.load(open(os.path.join(os.path.dirname(tp), "summary.json"))).get("current_model_id")
+        except Exception:
+            model = None
+    apid = None
+    try:
+        for s in json.load(open(os.path.join(grok_home, "active_sessions.json"))):
+            if s.get("session_id") == p.get("sessionId"):
+                apid = s.get("pid")
+                break
+    except Exception:
+        pass
+    ev = {
+        "agent": "grok",
+        "session_id": p.get("sessionId", "unknown"),
+        "event_type": tmap[hook],
+        "tool_name": p.get("toolName"),
+        "tool_input_summary": summary,
+        "cwd": p.get("cwd") or p.get("workspaceRoot"),
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if apid:
+        ev["agent_pid"] = apid
+    if model:
+        ev["model"] = model
+    if hook == "user_prompt_submit":
+        raw = (p.get("prompt") or "").replace("<user_query>", "").replace("</user_query>", "").strip()
+        ev["user_prompt"] = raw[:300]
+    elif hook == "stop":
+        ev["status"] = "done"
+        if p.get("lastAssistantMessage"):
+            ev["assistant_reply"] = p["lastAssistantMessage"][:500]
+    return ev, hook
+
+
 def build_event(agent, p):
+    if agent == "grok":
+        return build_event_grok(p)
     hook = p.get("hook_event_name", "")
     tmap = TYPE_MAPS[agent]
     if hook not in tmap:
@@ -212,7 +270,7 @@ def main():
     if os.environ.get("AI_ISLAND_SKIP") or os.environ.get("OPEN_ISLAND_SKIP_HOOKS"):
         return
     agent = sys.argv[1] if len(sys.argv) > 1 else ""
-    if agent not in TYPE_MAPS:
+    if agent not in TYPE_MAPS and agent != "grok":
         log(f"bad agent arg: {agent!r}")
         return
     raw = sys.stdin.read()

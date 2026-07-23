@@ -128,9 +128,43 @@ def main():
 
     install_cursor()
     install_opencode_plugin()
+    install_grok()
     if not UNINSTALL:
         ensure_codex_feature_flag()
     print("\nNote: Codex needs hooks trusted — run /hooks inside Codex CLI once.")
+
+
+def install_grok():
+    """Grok CLI: own hook file in ~/.grok/hooks/, Claude-style shape with
+    capitalized event names. Only if Grok is installed."""
+    grok_home = os.environ.get("GROK_HOME") or os.path.join(HOME, ".grok")
+    path = os.path.join(grok_home, "hooks", "ai-island.json")
+    if UNINSTALL:
+        if os.path.exists(path) and not DRY:
+            os.remove(path)
+            print(f"REMOVED {path}")
+        return
+    if not os.path.isdir(grok_home):
+        return
+    cmd = cmd_for("grok")
+    def block(matcher=False):
+        h = {"hooks": [{"command": cmd, "type": "command"}]}
+        if matcher:
+            h["matcher"] = "*"
+        return [h]
+    cfg = {"hooks": {
+        "SessionStart": block(), "SessionEnd": block(),
+        "PreToolUse": block(True), "PostToolUse": block(True),
+        "Notification": block(True), "UserPromptSubmit": block(), "Stop": block(),
+    }}
+    if DRY:
+        print(f"DRY-RUN would write {path}")
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    print(f"WROTE {path}")
 
 
 def install_cursor():

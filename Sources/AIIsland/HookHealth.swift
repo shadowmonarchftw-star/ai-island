@@ -52,6 +52,19 @@ enum HookHealth {
             detail: FileManager.default.fileExists(atPath: plugin)
                 ? "plugin installed" : "plugin not installed (run installer)"))
 
+        // Grok only shows if it's installed; skip the check otherwise so it
+        // isn't flagged red on machines without Grok.
+        let grokHome = ProcessInfo.processInfo.environment["GROK_HOME"] ?? (home + "/.grok")
+        if FileManager.default.fileExists(atPath: grokHome) {
+            let grokHook = grokHome + "/hooks/ai-island.json"
+            let ok = FileManager.default.fileExists(atPath: grokHook)
+            items.append(HealthItem(
+                id: "Grok",
+                ok: ok,
+                detail: ok ? "hook installed (monitor-only — Grok always-approves)"
+                           : "hook not installed (run installer)"))
+        }
+
         return items
     }
 

@@ -34,7 +34,8 @@ GREEN = "#73e673"
 ORANGE = "#ffa040"
 RED = "#ff5555"
 BADGE = {"claude-code": "#d98040", "codex": "#4d73d9", "gemini": "#7359d9",
-         "antigravity": "#26998c"}
+         "antigravity": "#26998c", "cursor": "#595e6b", "opencode": "#8c7333",
+         "grok": "#33353d"}
 STATUS_COLOR = {"idle": "#666666", "working": GREEN, "waiting": ORANGE,
                 "done": GREEN, "error": RED}
 

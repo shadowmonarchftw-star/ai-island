@@ -231,6 +231,48 @@ elif os.path.exists(oc_plugin_dst):
         os.remove(oc_plugin_dst)
         print(f"REMOVED {oc_plugin_dst}")
 
+# Grok CLI: a directory of hook files (~/.grok/hooks/<name>.json), Claude-style
+# shape with capitalized event names. One dedicated file, like other plugins.
+grok_cmd = os.path.join(adapter_dir, "adapter-grok.sh")
+grok_home = os.environ.get("GROK_HOME") or os.path.join(home, ".grok")
+grok_path = os.path.join(grok_home, "hooks", "ai-island.json")
+if mode == "install":
+    if not os.path.exists(grok_cmd):
+        print(f"SKIP Grok: adapter missing at {grok_cmd}", file=sys.stderr)
+    elif not os.path.isdir(grok_home):
+        print(f"OK Grok: not installed ({grok_home} absent) — skipped")
+    else:
+        # Quote the path — the hook command runs through a shell and this repo
+        # path can contain a space.
+        gq = shlex.quote(grok_cmd)
+        def gentry():
+            return [{"hooks": [{"command": gq, "type": "command"}], "matcher": "*"}]
+        def gnomatch():
+            return [{"hooks": [{"command": gq, "type": "command"}]}]
+        grok_cfg = {"hooks": {
+            "SessionStart": gnomatch(),
+            "SessionEnd": gnomatch(),
+            "PreToolUse": gentry(),
+            "PostToolUse": gentry(),
+            "Notification": gentry(),
+            "UserPromptSubmit": gnomatch(),
+            "Stop": gnomatch(),
+        }}
+        if dry:
+            print(f"DRY-RUN would write {grok_path}")
+        else:
+            os.makedirs(os.path.dirname(grok_path), exist_ok=True)
+            with open(grok_path, "w") as f:
+                json.dump(grok_cfg, f, indent=2)
+                f.write("\n")
+            print(f"WROTE {grok_path}")
+elif os.path.exists(grok_path):
+    if dry:
+        print(f"DRY-RUN would remove {grok_path}")
+    else:
+        os.remove(grok_path)
+        print(f"REMOVED {grok_path}")
+
 # Codex CLI ignores hooks.json entirely unless the feature flag is on:
 # [features] hooks = true in ~/.codex/config.toml (older builds: codex_hooks).
 if mode == "install":

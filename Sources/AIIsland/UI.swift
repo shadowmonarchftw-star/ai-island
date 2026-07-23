@@ -32,6 +32,7 @@ private enum Palette {
         case .antigravity: return Color(red: 0.15, green: 0.60, blue: 0.55)
         case .cursor: return Color(red: 0.35, green: 0.38, blue: 0.42)
         case .openCode: return Color(red: 0.55, green: 0.45, blue: 0.20)
+        case .grok: return Color(red: 0.20, green: 0.20, blue: 0.24)
         }
     }
 }
