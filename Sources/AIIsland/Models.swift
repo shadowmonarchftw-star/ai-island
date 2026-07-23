@@ -129,6 +129,8 @@ struct AgentEvent: Codable {
     var agentPid: Int?
     /// For question-type requests: selectable option labels.
     var questionOptions: [String]?
+    /// Raw model id the agent is running (e.g. "claude-opus-4-8", "gpt-5.5").
+    var model: String?
 
     enum CodingKeys: String, CodingKey {
         case agent
@@ -147,7 +149,37 @@ struct AgentEvent: Codable {
         case origin
         case agentPid = "agent_pid"
         case questionOptions = "question_options"
+        case model
     }
+}
+
+/// Turns a raw model id into a short label: "claude-opus-4-8" → "Opus 4.8",
+/// "claude-sonnet-5" → "Sonnet 5", "gpt-5.5" → "GPT-5.5", "gemini-2.5-pro" →
+/// "Gemini 2.5 Pro". Unknown shapes are lightly cleaned rather than dropped.
+func prettyModelName(_ raw: String) -> String {
+    let id = raw.lowercased()
+    func ver(_ s: Substring) -> String { s.replacingOccurrences(of: "-", with: ".") }
+
+    if id.hasPrefix("claude") {
+        for family in ["opus", "sonnet", "haiku"] where id.contains(family) {
+            // grab the digits after the family name, e.g. opus-4-8 → 4.8
+            if let r = id.range(of: family) {
+                let tail = id[r.upperBound...].drop { !$0.isNumber }
+                let digits = tail.prefix { $0.isNumber || $0 == "-" || $0 == "." }
+                let num = digits.isEmpty ? "" : " " + ver(digits)
+                return family.capitalized + num
+            }
+        }
+        return raw
+    }
+    if id.hasPrefix("gpt") || id.hasPrefix("o1") || id.hasPrefix("o3") || id.hasPrefix("codex") {
+        return raw.uppercased().replacingOccurrences(of: "CODEX-", with: "")
+    }
+    if id.hasPrefix("gemini") {
+        return raw.split(separator: "-").map { $0.count <= 2 ? $0.uppercased() : $0.capitalized }
+            .joined(separator: " ")
+    }
+    return raw
 }
 
 enum Decision: String {
@@ -201,6 +233,8 @@ struct Session: Identifiable {
     /// Human-readable "what the AI is doing right now" line.
     var currentActivity: String?
     var agentPid: Int?
+    /// Short model label, e.g. "Opus 4.8" — nil until an agent reports it.
+    var model: String? = nil
     /// Found by process discovery rather than reported by a hook. Read-only:
     /// never carries a pending request, never persisted. See ProcessDiscovery.
     var observed: Bool = false

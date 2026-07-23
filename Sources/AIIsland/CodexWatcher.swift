@@ -195,12 +195,21 @@ final class CodexWatcher {
             var e = event(.notification)
             e.cwd = payload["cwd"] as? String
             e.status = "working"
+            e.model = payload["model"] as? String
             return e
 
         case "event_msg":
             guard let sub = payload["type"] as? String else { return nil }
             var e = event(.notification)
             switch sub {
+            case "thread_settings_applied":
+                if let ts = payload["thread_settings"] as? [String: Any],
+                   let m = ts["model"] as? String {
+                    e.model = m
+                    e.status = "working"
+                    return e
+                }
+                return nil
             case "task_started":
                 e.status = "working"
             case "task_complete", "turn_complete":

@@ -276,6 +276,13 @@ struct IslandPanelView: View {
                         .foregroundStyle(Palette.tertiaryText)
                         .help("Show activity timeline")
                     }
+                    if let model = session.model, !model.isEmpty {
+                        Text(model)
+                            .font(.system(size: 9, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(1)
+                            .help("Model in use")
+                    }
                     if session.status == .idle || session.status == .done {
                         Text(session.relativeTime)
                             .font(.system(size: 10, weight: .semibold))

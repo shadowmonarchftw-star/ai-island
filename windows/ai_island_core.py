@@ -91,6 +91,33 @@ def log(msg):
         pass
 
 
+def pretty_model(raw):
+    """Short label from a raw model id — mirrors the macOS prettyModelName.
+    claude-opus-4-8 -> Opus 4.8, gpt-5.5 -> GPT-5.5, gemini-2.5-pro -> Gemini 2.5 Pro."""
+    if not raw:
+        return raw
+    i = raw.lower()
+    if i.startswith("claude"):
+        for fam in ("opus", "sonnet", "haiku"):
+            if fam in i:
+                tail = i.split(fam, 1)[1].lstrip("-")
+                digits = ""
+                for ch in tail:
+                    if ch.isdigit() or ch in "-.":
+                        digits += ch
+                    else:
+                        break
+                num = digits.replace("-", ".")
+                return fam.capitalize() + ((" " + num) if num else "")
+        return raw
+    if i.startswith(("gpt", "o1", "o3", "codex")):
+        return raw.upper().replace("CODEX-", "")
+    if i.startswith("gemini"):
+        return " ".join(part.upper() if len(part) <= 2 else part.capitalize()
+                        for part in raw.split("-"))
+    return raw
+
+
 def activity_line(tool, summary):
     t = (tool or "").lower()
     first = (summary or "").split("\n", 1)[0]
@@ -439,6 +466,8 @@ class Store:
 
             if ev.get("agent_pid"):
                 s["agent_pid"] = ev["agent_pid"]
+            if ev.get("model"):
+                s["model"] = pretty_model(ev["model"])
             if etype == "session_start":
                 s["status"] = "idle"
             elif etype == "session_end":
@@ -856,9 +885,18 @@ class CodexWatcher(TailWatcher):
         elif t == "turn_context":
             base["cwd"] = p.get("cwd")
             base["status"] = "working"
+            if isinstance(p.get("model"), str):
+                base["model"] = p["model"]
         elif t == "event_msg":
             sub = p.get("type") or ""
-            if sub == "task_started":
+            if sub == "thread_settings_applied":
+                ts = p.get("thread_settings") or {}
+                if isinstance(ts.get("model"), str):
+                    base["model"] = ts["model"]
+                    base["status"] = "working"
+                else:
+                    return None
+            elif sub == "task_started":
                 base["status"] = "working"
             elif sub in ("task_complete", "turn_complete"):
                 base["status"] = "done"

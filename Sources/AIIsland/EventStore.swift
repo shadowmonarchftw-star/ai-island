@@ -57,6 +57,7 @@ final class EventStore: ObservableObject {
         if let cwd = event.cwd, !cwd.isEmpty { session.cwd = cwd }
         if let pid = event.terminalPid { session.terminalPid = pid }
         if let pid = event.agentPid { session.agentPid = pid }
+        if let model = event.model, !model.isEmpty { session.model = prettyModelName(model) }
         // A hook has claimed this session, so drop any observed twin now rather
         // than showing the same agent twice until the next discovery poll.
         sessions.removeAll { other in
@@ -320,6 +321,7 @@ final class EventStore: ObservableObject {
         let tasks: [TaskItem]
         let origin: String?
         let agentPid: Int?
+        var model: String?
         let history: [PersistedHistoryItem]
     }
 
@@ -353,6 +355,7 @@ final class EventStore: ObservableObject {
                 lastUserPrompt: s.lastUserPrompt,
                 lastAssistantReply: s.lastAssistantReply,
                 tasks: s.tasks, origin: s.origin?.rawValue, agentPid: s.agentPid,
+                model: s.model,
                 history: s.history.map { PersistedHistoryItem(kind: $0.kind, text: $0.text, time: $0.time) }
             )
         }
@@ -387,7 +390,7 @@ final class EventStore: ObservableObject {
                 lastAssistantReply: p.lastAssistantReply, tasks: p.tasks,
                 origin: p.origin.flatMap(SessionOrigin.init(rawValue:)),
                 history: p.history.map { HistoryItem(kind: $0.kind, text: $0.text, time: $0.time) },
-                currentActivity: nil, agentPid: p.agentPid
+                currentActivity: nil, agentPid: p.agentPid, model: p.model
             ))
         }
         sessions.sort { $0.lastActivity > $1.lastActivity }
@@ -474,6 +477,7 @@ final class EventStore: ObservableObject {
                 "origin": s.origin?.rawValue ?? NSNull(),
                 "user_prompt": s.lastUserPrompt ?? NSNull(),
                 "assistant_reply": (s.lastAssistantReply?.prefix(120)).map(String.init) ?? NSNull(),
+                "model": s.model ?? NSNull(),
                 "tasks": s.tasks.map { ["subject": $0.subject, "status": $0.status] },
             ]
             if let p = s.pending {

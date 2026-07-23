@@ -53,6 +53,7 @@ your phone and watch), so you never have to hunt for the right terminal window.
 | **Approve without switching** | Allow / Deny straight from the island, with an optional deny reason sent back to the agent |
 | **Answer questions** | Multiple-choice agent questions render as buttons |
 | **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars |
+| **Model in use** | Each session shows the model it's running — "Opus 4.8", "GPT-5.5", "Sonnet 5" — pulled from the agent, not typed in |
 | **Touch Bar** | On Touch Bar Macs, a Control Strip item that expands to Allow/Deny — approve without leaving the keyboard |
 | **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
 | **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |

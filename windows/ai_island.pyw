@@ -510,6 +510,9 @@ class App:
         kit.StatusDot(right, s["status"], bg=cbg).pack(side="right", padx=(6, 0))
         kit.Badge(right, AGENT_NAMES.get(s["agent"], s["agent"]),
                   kit.BADGE.get(s["agent"], "#555"), bg=cbg).pack(side="right")
+        if s.get("model"):
+            tk.Label(right, text=s["model"], bg=cbg, fg=FG2,
+                     font=kit.font(8, "bold")).pack(side="right", padx=(0, 6))
         # Compact, dim row actions — kept out of the card body so every card
         # stays two or three lines tall like the macOS one.
         for glyph, tip, cmd in (

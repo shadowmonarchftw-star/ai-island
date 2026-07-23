@@ -247,11 +247,12 @@ if let shotPath = ProcessInfo.processInfo.environment["ISLAND_SHOT"] {
                     tasks: [TaskItem(subject: "Reproduce with a failing test", status: "done"),
                             TaskItem(subject: "Fix the rounding helper", status: "in_progress"),
                             TaskItem(subject: "Check the other currencies", status: "open")],
-                    origin: "warp"))
+                    origin: "warp", model: "claude-opus-4-8"))
 
     send(AgentEvent(agent: .codex, sessionId: "demo-2", eventType: .sessionStart,
                     cwd: "/Users/dev/web-frontend",
-                    userPrompt: "ship the release branch", origin: "ghostty"))
+                    userPrompt: "ship the release branch", origin: "ghostty",
+                    model: "gpt-5.5"))
     send(AgentEvent(agent: .codex, sessionId: "demo-2", eventType: .permissionRequest,
                     toolName: "Bash", toolInputSummary: "git push origin main --force",
                     cwd: "/Users/dev/web-frontend", origin: "ghostty"))

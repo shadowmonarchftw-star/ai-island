@@ -233,6 +233,10 @@ for _ in $(seq 1 18); do sleep 1; [ "$(sess old1)" = "{}" ] && { GONE=1; break; 
 [ "$GONE" = "1" ] && ok "T22b finished session ages out" || bad "T22b age-out" "old1 still present"
 assert_json "T22c working session never ages out" "d.get('status')=='working'" "$(sess busy1)"
 
+# Model reported by an agent surfaces on the session, prettified.
+post '{"agent":"codex","session_id":"mdl1","event_type":"notification","cwd":"/tmp/m","status":"working","model":"gpt-5.5"}' > /dev/null
+assert_json "T22d model shown, prettified" "d.get('model')=='GPT-5.5'" "$(sess mdl1)"
+
 say "== Process discovery =="
 # Discovery reads host process state, so it is exercised through the dump mode
 # rather than the sandboxed instance. A stub named like an agent, on a real

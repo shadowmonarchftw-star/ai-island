@@ -88,6 +88,34 @@ def proc_chain():
             break
     return chain
 
+def model_name():
+    # The hook payload sometimes carries the model directly; otherwise the
+    # transcript most recent assistant message does. Read only the tail so a
+    # large transcript stays cheap.
+    m = p.get("model")
+    if isinstance(m, str) and m:
+        return m
+    tp = p.get("transcript_path")
+    if not (tp and os.path.exists(tp)):
+        return None
+    try:
+        with open(tp, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            chunk = f.read().decode("utf-8", "replace")
+        for line in reversed(chunk.splitlines()):
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            mm = o.get("model") or (o.get("message") or {}).get("model")
+            if isinstance(mm, str) and mm and mm != "<synthetic>":
+                return mm
+    except Exception:
+        pass
+    return None
+
 chain = proc_chain()
 def warp_pid():
     return next((pid for pid, comm in chain if "Warp" in comm), None)
@@ -115,6 +143,9 @@ if apid:
 origin = os.environ.get("AI_ISLAND_ORIGIN", "")
 if origin:
     event["origin"] = origin
+mdl = model_name()
+if mdl:
+    event["model"] = mdl
 
 if hook == "SessionStart":
     title = p.get("session_title")

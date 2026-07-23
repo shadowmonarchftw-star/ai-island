@@ -84,6 +84,34 @@ def detect_origin():
     return None
 
 
+def model_name(p):
+    """Model id from the hook payload, or the latest assistant message in the
+    transcript. Reads only the tail so a large transcript stays cheap."""
+    m = p.get("model")
+    if isinstance(m, str) and m:
+        return m
+    tp = p.get("transcript_path")
+    if not (tp and os.path.exists(tp)):
+        return None
+    try:
+        with open(tp, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            chunk = f.read().decode("utf-8", "replace")
+        for line in reversed(chunk.splitlines()):
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            mm = o.get("model") or (o.get("message") or {}).get("model")
+            if isinstance(mm, str) and mm and mm != "<synthetic>":
+                return mm
+    except Exception:
+        pass
+    return None
+
+
 def build_event(agent, p):
     hook = p.get("hook_event_name", "")
     tmap = TYPE_MAPS[agent]
@@ -107,6 +135,9 @@ def build_event(agent, p):
     origin = detect_origin()
     if origin and agent != "cursor":
         ev["origin"] = origin
+    mdl = model_name(p)
+    if mdl:
+        ev["model"] = mdl
     if agent == "cursor":
         if hook == "beforeSubmitPrompt":
             ev["user_prompt"] = (p.get("prompt") or "")[:300]
