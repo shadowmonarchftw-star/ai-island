@@ -309,20 +309,21 @@ class App:
 
         x = 12
         for s in snap[:3]:
-            grid = kit.sprite_pattern(s["id"], self._bar_frame if s["status"] in
-                                      ("working", "waiting") else 0)
-            col = (ORANGE if s["status"] == "waiting"
-                   else "#6f7378" if s["status"] == "idle" else GREEN)
+            agent = s.get("agent", "claude-code")
+            grid = kit.creature_grid(agent)
+            rows, cols = len(grid), len(grid[0])
+            bob = s["status"] in ("working", "waiting") and self._bar_frame
+            col = ORANGE if s["status"] == "waiting" else kit._CREATURE_TINT.get(agent, GREEN)
             cell = 2
-            top = (h - 5 * cell) // 2
-            for r in range(5):
-                for xx in range(7):
+            top = (h - rows * cell) // 2 + (cell if bob else 0)
+            for r in range(rows):
+                for xx in range(cols):
                     if grid[r][xx]:
                         c.create_rectangle(x + xx * cell, top + r * cell,
                                            x + xx * cell + cell - 1,
                                            top + r * cell + cell - 1,
                                            fill=col, outline="")
-            x += 7 * cell + 6
+            x += cols * cell + 6
         if not snap:
             c.create_text(16, h / 2, text="*", fill="#5b5f66",
                           anchor="w", font=kit.font(10, "bold"))

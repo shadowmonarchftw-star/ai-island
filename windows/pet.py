@@ -150,15 +150,16 @@ class Pet:
         c.create_oval(2, 2, SIZE - 2, SIZE - 2, fill="#0b0c0e",
                       outline=ring, width=2 if waiting else 1)
         if s:
-            grid = kit.sprite_pattern(s["id"], self._frame if s["status"] in
-                                      ("working", "waiting") else 0)
-            col = (kit.ORANGE if waiting else "#6f7378"
-                   if s["status"] == "idle" else kit.GREEN)
+            agent = s.get("agent", "claude-code")
+            grid = kit.creature_grid(agent)
+            rows, cols = len(grid), len(grid[0])
+            bob = s["status"] in ("working", "waiting") and self._frame
+            col = kit.ORANGE if waiting else kit._CREATURE_TINT.get(agent, kit.GREEN)
             cell = 4
-            ox = (SIZE - 7 * cell) // 2
-            oy = (SIZE - 5 * cell) // 2
-            for r in range(5):
-                for x in range(7):
+            ox = (SIZE - cols * cell) // 2
+            oy = (SIZE - rows * cell) // 2 + (cell if bob else 0)
+            for r in range(rows):
+                for x in range(cols):
                     if grid[r][x]:
                         c.create_rectangle(ox + x * cell, oy + r * cell,
                                            ox + x * cell + cell - 1,
