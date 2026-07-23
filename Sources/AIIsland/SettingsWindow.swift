@@ -186,6 +186,7 @@ struct SettingsView: View {
     @AppStorage("ntfyReplies") private var ntfyReplies = false
     @AppStorage("ntfyReplyTopic") private var ntfyReplyTopic = ""
     @AppStorage("processDiscovery") private var processDiscovery = true
+    @AppStorage("voiceCallouts") private var voiceCallouts = false
     @State private var pane: Pane = .general
     @State private var pushStatus = ""
     @State private var health: [HealthItem] = []
@@ -383,8 +384,13 @@ struct SettingsView: View {
     private var notificationsPane: some View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsGroup("On this Mac") {
-                Row(label: "Play sound when a session needs input", divider: false) {
+                Row(label: "Play sound when a session needs input", divider: true) {
                     Toggle("", isOn: $muted.inverted).labelsHidden().toggleStyle(.switch)
+                }
+                Row(label: "Speak when an agent finishes",
+                    detail: "A spoken callout per finished turn, a distinct voice per agent. Uses the built-in macOS voices — nothing leaves your Mac.",
+                    divider: false) {
+                    Toggle("", isOn: $voiceCallouts).labelsHidden().toggleStyle(.switch)
                 }
             }
             Text("Phone and watch alerts live under Phone & Watch.")

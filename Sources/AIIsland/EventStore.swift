@@ -9,6 +9,9 @@ final class EventStore: ObservableObject {
 
     /// Fired when a session enters `waiting` (sound + panel auto-open).
     var onWaiting: ((Session) -> Void)?
+    /// Fired when a turn finishes — the agent produced a reply, or the session
+    /// went `done`. Drives the optional voice callout.
+    var onTurnFinished: ((Session) -> Void)?
     /// Fired on any state change (menu-bar icon refresh).
     var onChange: (() -> Void)?
 
@@ -75,10 +78,12 @@ final class EventStore: ObservableObject {
             session.currentActivity = "Thinking…"
             appendHistory(&session, kind: "prompt", text: prompt)
         }
+        var turnFinished = false
         if let reply = event.assistantReply, !reply.isEmpty {
             session.lastAssistantReply = reply
             session.currentActivity = nil
             appendHistory(&session, kind: reply.hasPrefix("⚠︎") ? "error" : "reply", text: reply)
+            turnFinished = true
         }
         if let tasks = event.tasks { session.tasks = tasks }
         if event.eventType == .toolStart || event.eventType == .permissionRequest,
@@ -126,6 +131,7 @@ final class EventStore: ObservableObject {
                 if session.pending == nil {
                     session.status = .done
                     session.currentActivity = nil
+                    turnFinished = true
                 }
             case "working":
                 if session.pending == nil { session.status = .working }
@@ -157,6 +163,10 @@ final class EventStore: ObservableObject {
         upsert(session)
         if session.status == .waiting, effectiveType == .permissionRequest || event.status == "waiting" {
             onWaiting?(session)
+        }
+        // Not while waiting — a pending approval already gets its own alert.
+        if turnFinished, session.pending == nil {
+            onTurnFinished?(session)
         }
         onChange?()
     }

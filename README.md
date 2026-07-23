@@ -56,6 +56,7 @@ your phone and watch), so you never have to hunt for the right terminal window.
 | **Touch Bar** | On Touch Bar Macs, a Control Strip item that expands to Allow/Deny — approve without leaving the keyboard |
 | **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
 | **Phone + watch** | Optional ntfy push on "needs input", with Allow/Deny buttons you can tap from your wrist |
+| **Voice callout** | Optional spoken heads-up when an agent finishes, a distinct voice per agent — built-in macOS voices, fully local (Settings → Notifications) |
 | **Desktop-app agents** | Codex Desktop and Antigravity are watched via their session files — no setup, monitor-only |
 | **Works before setup** | macOS finds running agents by process, so the board isn't empty before you've wired hooks — and it tells you when a hook has silently stopped firing |
 | **Liveness** | Sessions whose process died disappear on their own |

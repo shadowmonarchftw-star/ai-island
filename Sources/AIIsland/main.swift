@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var antigravityWatcher: AntigravityWatcher!
     private var ntfyReplies: NtfyReplyWatcher!
     private var discovery: DiscoveryWatcher!
+    private var voice: VoiceController!
     private var sigToggle: DispatchSourceSignal?
     private var pet: PetController?
     private var touchBar: TouchBarController?
@@ -64,11 +65,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pet?.applyPreference()
             touchBar = TouchBarController(store: store)
             touchBar?.applyPreference()
+            voice = VoiceController()
             store.onWaiting = { [weak self] session in
                 self?.notifier.sessionNeedsInput(session)
                 self?.panel?.expandForAttention()
                 self?.pet?.alert()
                 self?.touchBar?.alert()
+            }
+            store.onTurnFinished = { [weak self] session in
+                self?.voice?.announce(session)
             }
             store.onChange = { [weak self] in
                 self?.refreshStatusItem()

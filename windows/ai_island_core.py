@@ -709,8 +709,15 @@ def pid_alive(pid):
             return False
 
 
+# Finished sessions older than this are dropped even if their app is still
+# open. Desktop-app sessions can't be proven dead while the app lives, so
+# without this a done card lingers for the whole restore window. Never applies
+# to working/waiting sessions. Mirrors the macOS EventStore.finishedTTL.
+FINISHED_TTL = float(os.environ.get("ISLAND_FINISHED_TTL", 2 * 3600))
+
+
 class LivenessThread(threading.Thread):
-    """Evicts sessions whose agent process died (hook sessions with agent_pid)."""
+    """Evicts sessions whose agent process died, and ages out finished ones."""
 
     def __init__(self, store):
         super().__init__(daemon=True)
@@ -720,22 +727,32 @@ class LivenessThread(threading.Thread):
         while True:
             time.sleep(10)
             try:
-                with self.store.lock:
-                    doomed = [
-                        k for k, s in self.store.sessions.items()
-                        if s.get("agent_pid")
-                        and time.time() - s["last_activity"] > 20
-                        and not pid_alive(s["agent_pid"])
-                    ]
-                    for k in doomed:
-                        s = self.store.sessions[k]
-                        self.store._resolve_pending_locked(s, ("none", None))
-                        del self.store.sessions[k]
-                        log(f"liveness: evicted {k}")
-                    if doomed:
-                        self.store._touch()
+                self._sweep()
             except Exception as e:
                 log(f"liveness error: {e}")
+
+    def _sweep(self):
+        now = time.time()
+        with self.store.lock:
+            doomed = []
+            for k, s in self.store.sessions.items():
+                idle = now - s["last_activity"]
+                # Dead hook process.
+                if s.get("agent_pid") and idle > 20 and not pid_alive(s["agent_pid"]):
+                    doomed.append((k, "process gone"))
+                    continue
+                # Aged-out finished session — only done/idle, never a live turn.
+                if (not s.get("pending")
+                        and s.get("status") in ("done", "idle")
+                        and idle > FINISHED_TTL):
+                    doomed.append((k, f"aged out (idle {int(idle)}s)"))
+            for k, why in doomed:
+                s = self.store.sessions[k]
+                self.store._resolve_pending_locked(s, ("none", None))
+                del self.store.sessions[k]
+                log(f"liveness: evicted {k} ({why})")
+            if doomed:
+                self.store._touch()
 
 
 def start_server(store):
