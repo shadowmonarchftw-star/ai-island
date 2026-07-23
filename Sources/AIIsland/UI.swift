@@ -184,8 +184,8 @@ struct IslandPanelView: View {
         let isExpanded = expandedSessionID == session.id || session.pending != nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
-                PixelSpriteView(seed: session.id, status: session.status)
-                    .frame(width: 34, height: 26)
+                PixelSpriteView(agent: session.agent, status: session.status, seed: session.id)
+                    .frame(width: 34, height: 30)
                     .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -651,18 +651,19 @@ struct WorkingPulse: View {
 
 // MARK: - Pixel sprite
 
-/// Little invader-style sprite: pattern seeded per session, wobbles while
-/// working, freezes when idle/done, alarmed color when waiting.
+/// Per-agent pixel creature (see AgentCreatures). Bobs gently while working or
+/// waiting, sits still when idle/done. Coloured by the agent so the board has
+/// identity; waiting overrides to orange so it still grabs the eye.
 struct PixelSpriteView: View {
-    let seed: String
+    let agent: AgentKind
     let status: SessionStatus
+    /// `seed` is retained so call sites don't churn; the design no longer
+    /// varies per session, only per agent.
+    var seed: String = ""
 
-    private static let cols = 7, rows = 5
-    private static let tick: TimeInterval = 0.45
-    /// A shared phase for every sprite on screen. `.periodic(from: .now)`
-    /// starts each view's schedule whenever that view happened to be created,
-    /// so N sprites redraw at N different moments — N Core Animation commits
-    /// per cycle, each a round-trip to WindowServer, instead of one.
+    private static let tick: TimeInterval = 0.5
+    /// A shared phase for every sprite on screen, so they redraw together
+    /// (one Core Animation commit per cycle, not one per sprite).
     private static let epoch = Date(timeIntervalSinceReferenceDate: 0)
 
     private var animates: Bool { status == .working || status == .waiting }
@@ -670,25 +671,28 @@ struct PixelSpriteView: View {
     var body: some View {
         if animates {
             TimelineView(.periodic(from: Self.epoch, by: Self.tick)) { context in
-                canvas(frame: Int(context.date.timeIntervalSinceReferenceDate / Self.tick) % 2)
+                canvas(bob: Int(context.date.timeIntervalSinceReferenceDate / Self.tick) % 2 == 1)
             }
         } else {
-            // Idle and done sprites are frozen on frame 0 — running a timeline
-            // for them redrew the same pixels several times a second.
-            canvas(frame: 0)
+            canvas(bob: false)
         }
     }
 
-    private func canvas(frame: Int) -> some View {
-        Canvas { ctx, size in
-            let cell = min(size.width / CGFloat(Self.cols), size.height / CGFloat(Self.rows))
-            let pattern = Self.pattern(seed: seed, frame: frame)
-            let color = spriteColor
-            let xOff = (size.width - cell * CGFloat(Self.cols)) / 2
-            for r in 0..<Self.rows {
-                for c in 0..<Self.cols where pattern[r][c] {
+    private func canvas(bob: Bool) -> some View {
+        let cols = AgentCreatures.cols(for: agent)
+        let rows = AgentCreatures.rows(for: agent)
+        let grid = AgentCreatures.grid(for: agent, frame: 0)
+        let color = spriteColor
+        return Canvas { ctx, size in
+            let cell = min(size.width / CGFloat(cols), size.height / CGFloat(rows + 1))
+            let xOff = (size.width - cell * CGFloat(cols)) / 2
+            // A whole-body 1px lift on alternate frames — clean bob that works
+            // for every silhouette, not a bottom-row shuffle.
+            let yBase = (size.height - cell * CGFloat(rows)) / 2 + (bob ? -cell * 0.18 : 0)
+            for r in 0..<rows {
+                for c in 0..<cols where grid[r][c] {
                     let rect = CGRect(x: xOff + CGFloat(c) * cell,
-                                      y: CGFloat(r) * cell,
+                                      y: yBase + CGFloat(r) * cell,
                                       width: cell - 1, height: cell - 1)
                     ctx.fill(Path(rect), with: .color(color))
                 }
@@ -698,34 +702,9 @@ struct PixelSpriteView: View {
 
     private var spriteColor: Color {
         switch status {
-        case .waiting: return Palette.orange
-        case .idle: return Color(white: 0.45)
-        default: return Palette.green
+        case .waiting: return Palette.orange           // alarm colour wins over identity
+        case .idle, .done: return AgentCreatures.tint(for: agent).opacity(0.7)
+        default: return AgentCreatures.tint(for: agent)
         }
-    }
-
-    /// Mirror-symmetric random pattern from the session id; frame 1 toggles
-    /// the bottom row for a two-frame walk cycle.
-    static func pattern(seed: String, frame: Int) -> [[Bool]] {
-        var hash = UInt64(5381)
-        for b in seed.utf8 { hash = hash &* 33 &+ UInt64(b) }
-        var grid = [[Bool]](repeating: [Bool](repeating: false, count: cols), count: rows)
-        var state = hash == 0 ? 0x9E3779B9 : hash
-        func next() -> Bool {
-            state ^= state << 13; state ^= state >> 7; state ^= state << 17
-            return state & 1 == 1
-        }
-        let half = (cols + 1) / 2
-        for r in 0..<rows {
-            for c in 0..<half {
-                let on = next()
-                grid[r][c] = on
-                grid[r][cols - 1 - c] = on
-            }
-        }
-        if frame == 1 {
-            for c in 0..<cols { grid[rows - 1][c].toggle() }
-        }
-        return grid
     }
 }

@@ -299,6 +299,50 @@ if let shotPath = ProcessInfo.processInfo.environment["ISLAND_SHOT"] {
     exit(0)
 }
 
+// Dev aid: render every agent creature (both frames) so the designs can be
+// judged offline.  ISLAND_CREATURES=out.png .build/debug/AIIsland
+if let path = ProcessInfo.processInfo.environment["ISLAND_CREATURES"] {
+    _ = NSApplication.shared
+    let out: (Data, Int, Int)? = MainActor.assumeIsolated {
+        let cell: CGFloat = 12
+        let grid = HStack(alignment: .top, spacing: 22) {
+            ForEach(AgentKind.allCases, id: \.self) { agent in
+                VStack(spacing: 8) {
+                    ForEach([0, 1], id: \.self) { frame in
+                        Canvas { ctx, _ in
+                            let g = AgentCreatures.grid(for: agent, frame: frame)
+                            for (r, row) in g.enumerated() {
+                                for (c, on) in row.enumerated() where on {
+                                    ctx.fill(Path(CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell,
+                                                         width: cell - 1, height: cell - 1)),
+                                             with: .color(AgentCreatures.tint(for: agent)))
+                                }
+                            }
+                        }
+                        .frame(width: CGFloat(AgentCreatures.cols(for: agent)) * cell,
+                               height: CGFloat(AgentCreatures.rows(for: agent)) * cell)
+                    }
+                    Text(agent.displayName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .padding(28)
+        .background(Color(red: 0.075, green: 0.078, blue: 0.085))
+        let r = ImageRenderer(content: grid)
+        r.scale = 2
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        return (png, rep.pixelsWide, rep.pixelsHigh)
+    }
+    guard let (png, w, h) = out else { FileHandle.standardError.write(Data("fail\n".utf8)); exit(1) }
+    try! png.write(to: URL(fileURLWithPath: path))
+    print("wrote \(path) (\(w)x\(h))")
+    exit(0)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

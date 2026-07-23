@@ -315,8 +315,8 @@ struct NotchRootView: View {
             if store.activeCount > 0 {
                 HStack(spacing: 5) {
                     ForEach(store.sessions.prefix(3)) { session in
-                        PixelSpriteView(seed: session.id, status: session.status)
-                            .frame(width: 13, height: 9)
+                        PixelSpriteView(agent: session.agent, status: session.status, seed: session.id)
+                            .frame(width: 13, height: 12)
                     }
                     Spacer(minLength: 4)
                     if store.waitingCount > 0 {
@@ -361,8 +361,8 @@ struct NotchRootView: View {
     private func wingedBar(_ m: (barHeight: CGFloat, notchWidth: CGFloat, hasNotch: Bool)) -> some View {
         HStack(spacing: 6) {
             ForEach(store.sessions.prefix(3)) { session in
-                PixelSpriteView(seed: session.id, status: session.status)
-                    .frame(width: 15, height: 11)
+                PixelSpriteView(agent: session.agent, status: session.status, seed: session.id)
+                    .frame(width: 15, height: 14)
             }
             if store.sessions.isEmpty {
                 Text("✳")

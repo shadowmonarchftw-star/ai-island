@@ -193,8 +193,8 @@ struct PetView: View {
                 .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
 
             if let session {
-                PixelSpriteView(seed: session.id, status: session.status)
-                    .frame(width: 30, height: 22)
+                PixelSpriteView(agent: session.agent, status: session.status, seed: session.id)
+                    .frame(width: 30, height: 26)
             } else {
                 Text("✳")
                     .font(.system(size: 15, weight: .black))
@@ -235,8 +235,8 @@ struct PetPopoverView: View {
         VStack(alignment: .leading, spacing: 7) {
             if let s = urgent {
                 HStack(spacing: 7) {
-                    PixelSpriteView(seed: s.id, status: s.status)
-                        .frame(width: 22, height: 16)
+                    PixelSpriteView(agent: s.agent, status: s.status, seed: s.id)
+                        .frame(width: 22, height: 20)
                     Text(s.label)
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
