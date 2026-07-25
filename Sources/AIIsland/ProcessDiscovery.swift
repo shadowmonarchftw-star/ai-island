@@ -229,19 +229,23 @@ enum ProcessDiscovery {
         p.standardOutput = pipe
         p.standardError = Pipe()
         do { try p.run() } catch { return nil }
-        var data = Data()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            data = pipe.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            group.leave()
+        // A watchdog SIGKILLs the child if it overruns. SIGKILL (not the old
+        // SIGTERM, which ps/lsof can stall on) is uncatchable, so the kernel
+        // closes the child's stdout — readDataToEndOfFile below then hits EOF
+        // and waitUntilExit returns. The read runs inline on the caller's
+        // serial discovery queue, so no worker thread is ever abandoned. The
+        // previous detached-thread design leaked one thread per stalled scan,
+        // eventually exhausting the GCD pool and starving the main thread.
+        let killer = DispatchWorkItem {
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
         }
-        guard group.wait(timeout: .now() + timeout) == .success else {
-            p.terminate()
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        killer.cancel()
+        // lsof/ps often exit non-zero on partial access, so keep their output;
+        // only discard when our watchdog SIGKILLed an overrunning scan.
+        return p.terminationReason == .uncaughtSignal ? nil : String(data: data, encoding: .utf8)
     }
 }
 
