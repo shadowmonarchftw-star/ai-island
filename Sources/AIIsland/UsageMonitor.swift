@@ -14,13 +14,22 @@ struct UsageWindow: Equatable {
 ///  - Antigravity: no local or API source exists; deliberately absent.
 final class UsageMonitor: ObservableObject {
     @Published private(set) var usage: [AgentKind: [UsageWindow]] = [:]
+    /// Second Claude account signed into the Claude Desktop app, if present.
+    /// The CLI account (above) authenticates by OAuth token; the desktop app
+    /// uses a claude.ai web session we cannot query directly (Cloudflare bot
+    /// wall), but the app writes its own usage samples to a plaintext file, so
+    /// we read the latest one rather than calling any endpoint ourselves.
+    @Published private(set) var appUsage: [UsageWindow]?
 
     private var timer: Timer?
     private let codexRoot = ("~/.codex/sessions" as NSString).expandingTildeInPath
+    private let claudeAppUsageFile = ProcessInfo.processInfo.environment["ISLAND_CLAUDE_APP_USAGE"]
+        ?? ("~/Library/Application Support/Claude/plan-usage-history.json" as NSString).expandingTildeInPath
 
     /// Docs renderer only — lets ISLAND_SHOT populate the meters without a
     /// keychain prompt or a network call. See main.swift.
     func setUsageForRender(_ value: [AgentKind: [UsageWindow]]) { usage = value }
+    func setAppUsageForRender(_ value: [UsageWindow]?) { appUsage = value }
 
     func start() {
         refresh()
@@ -34,11 +43,41 @@ final class UsageMonitor: ObservableObject {
             guard let self else { return }
             let claude = self.fetchClaude()
             let codex = self.fetchCodex()
+            let app = self.fetchClaudeApp()
             DispatchQueue.main.async {
                 if let claude { self.usage[.claudeCode] = claude }
                 if let codex { self.usage[.codex] = codex }
+                self.appUsage = app   // may clear when the app goes stale/absent
             }
         }
+    }
+
+    // MARK: - Claude Desktop app (second account)
+
+    /// Latest usage sample the Claude Desktop app cached to disk.
+    ///
+    /// The app records `{t, org, u:{fh, sd}}` every few minutes, where `fh` and
+    /// `sd` are the five-hour and seven-day utilisation percentages — the same
+    /// meters we show for the CLI account. Reading the newest sample needs no
+    /// network, no cookie, and no keychain, so a second signed-in account shows
+    /// up for free. A stale sample (app closed for hours) is dropped rather than
+    /// shown, since an expired 5h window would mislead.
+    private func fetchClaudeApp() -> [UsageWindow]? {
+        guard let data = FileManager.default.contents(atPath: claudeAppUsageFile),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let samples = obj["samples"] as? [[String: Any]],
+              let last = samples.last,
+              let u = last["u"] as? [String: Any] else { return nil }
+        // Drop anything older than the five-hour window it reports on.
+        if let t = last["t"] as? Double {
+            let age = Date().timeIntervalSince1970 - t / 1000
+            if age > 5 * 3600 { return nil }
+        }
+        func pct(_ key: String) -> Double? { (u[key] as? NSNumber)?.doubleValue }
+        var out: [UsageWindow] = []
+        if let fh = pct("fh") { out.append(UsageWindow(label: "5h", percent: fh, resetsAt: nil)) }
+        if let sd = pct("sd") { out.append(UsageWindow(label: "7d", percent: sd, resetsAt: nil)) }
+        return out.isEmpty ? nil : out
     }
 
     // MARK: - Claude (OAuth usage endpoint)

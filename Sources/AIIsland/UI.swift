@@ -131,39 +131,62 @@ struct IslandPanelView: View {
     // MARK: Usage strip
 
     private var usageStrip: some View {
-        HStack(spacing: 10) {
-            ForEach(AgentKind.allCases, id: \.self) { agent in
-                if let windows = usageMonitor.usage[agent] {
-                    HStack(spacing: 5) {
-                        Text(agent.displayName)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Capsule().fill(Palette.badge(for: agent)))
-                        ForEach(windows, id: \.label) { w in
-                            HStack(spacing: 3) {
-                                Text(w.label)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(Palette.tertiaryText)
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(.white.opacity(0.10))
-                                    Capsule().fill(usageColor(w.percent))
-                                        .frame(width: max(2, 36 * min(w.percent, 100) / 100))
-                                }
-                                .frame(width: 36, height: 5)
-                                Text("\(Int(w.percent.rounded()))%")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(usageColor(w.percent))
-                            }
-                            .help(w.resetsAt.map { "Resets \(Self.resetFormatter.string(from: $0))" } ?? "")
-                        }
+        // A second Claude account adds two more meters that would overflow the
+        // panel width, so it drops to its own line rather than clipping. With
+        // one account only the first row shows.
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                ForEach(AgentKind.allCases, id: \.self) { agent in
+                    if let windows = usageMonitor.usage[agent] {
+                        usageSource(agent.displayName, Palette.badge(for: agent), windows)
                     }
                 }
+                Spacer()
             }
-            Spacer()
+            // Second Claude account (Desktop app), shown only while its cached
+            // usage is fresh. Distinct label so the two accounts don't read as
+            // one; the CLI meter above stays "Claude Code".
+            if let app = usageMonitor.appUsage {
+                HStack(spacing: 10) {
+                    usageSource("Claude App", Palette.badge(for: .claudeCode).opacity(0.7), app)
+                    Spacer()
+                }
+            }
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.04)))
+    }
+
+    private func usageSource(_ label: String, _ badge: Color, _ windows: [UsageWindow]) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(Capsule().fill(badge))
+            meters(windows)
+        }
+    }
+
+    /// The label + bar + percent row, shared by every usage source.
+    @ViewBuilder private func meters(_ windows: [UsageWindow]) -> some View {
+        ForEach(windows, id: \.label) { w in
+            HStack(spacing: 3) {
+                Text(w.label)
+                    .font(.system(size: 9))
+                    .foregroundStyle(Palette.tertiaryText)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.10))
+                    Capsule().fill(usageColor(w.percent))
+                        .frame(width: max(2, 36 * min(w.percent, 100) / 100))
+                }
+                .frame(width: 36, height: 5)
+                Text("\(Int(w.percent.rounded()))%")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(usageColor(w.percent))
+            }
+            .help(w.resetsAt.map { "Resets \(Self.resetFormatter.string(from: $0))" } ?? "")
+        }
     }
 
     private func usageColor(_ pct: Double) -> Color {

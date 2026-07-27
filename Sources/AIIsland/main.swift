@@ -235,6 +235,8 @@ if let shotPath = ProcessInfo.processInfo.environment["ISLAND_SHOT"] {
                       UsageWindow(label: "7d", percent: 13, resetsAt: nil)],
         .codex: [UsageWindow(label: "7d", percent: 31, resetsAt: nil)],
     ])
+    usage.setAppUsageForRender([UsageWindow(label: "5h", percent: 64, resetsAt: nil),
+                                UsageWindow(label: "7d", percent: 9, resetsAt: nil)])
     func send(_ event: AgentEvent) { store.handle(event: event) { _, _ in } }
 
     send(AgentEvent(agent: .claudeCode, sessionId: "demo-1", eventType: .sessionStart,
