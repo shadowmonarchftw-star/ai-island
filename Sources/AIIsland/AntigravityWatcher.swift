@@ -36,6 +36,22 @@ final class AntigravityWatcher {
         }
     }
 
+    /// Fast while a transcript is growing, slower once everything is quiet.
+    /// The idle rate stays close to the active one because it also bounds how
+    /// long a new Antigravity conversation takes to appear on the board.
+    private static let activeInterval: TimeInterval = 2.5
+    private static let idleInterval: TimeInterval = 3.0
+    private static let settleAfter = 5
+    private var quietScans = 0
+    private var interval: TimeInterval = AntigravityWatcher.activeInterval
+
+    /// Re-arms the timer only when the cadence actually changes.
+    private func retime(_ new: TimeInterval) {
+        guard new != interval, let t = timer else { return }
+        interval = new
+        t.schedule(deadline: .now() + new, repeating: new)
+    }
+
     func start() {
         let existing = roots.filter { FileManager.default.fileExists(atPath: $0) }
         guard !existing.isEmpty else {
@@ -43,7 +59,7 @@ final class AntigravityWatcher {
             return
         }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 1.5, repeating: 2.5)
+        t.schedule(deadline: .now() + 1.5, repeating: interval)
         t.setEventHandler { [weak self] in self?.scan() }
         t.resume()
         timer = t
@@ -53,11 +69,19 @@ final class AntigravityWatcher {
     // MARK: - Scan
 
     private func scan() {
+        var sawNewBytes = false
         for root in roots {
-            scanRoot(root)
+            if scanRoot(root) { sawNewBytes = true }
             if seeded { checkConversations(root: root) }
         }
         seeded = true
+        if sawNewBytes {
+            quietScans = 0
+            retime(Self.activeInterval)
+        } else {
+            quietScans += 1
+            if quietScans >= Self.settleAfter { retime(Self.idleInterval) }
+        }
     }
 
     /// Pending-attention pass over conversation dbs — independent of the
@@ -77,9 +101,12 @@ final class AntigravityWatcher {
         }
     }
 
-    private func scanRoot(_ root: String) {
+    /// Returns true when any transcript grew, which keeps the fast cadence.
+    @discardableResult
+    private func scanRoot(_ root: String) -> Bool {
+        var grew = false
         let fm = FileManager.default
-        guard let convos = try? fm.contentsOfDirectory(atPath: root) else { return }
+        guard let convos = try? fm.contentsOfDirectory(atPath: root) else { return false }
         let cutoff = Date().addingTimeInterval(-48 * 3600)
         for convo in convos where !convo.hasPrefix(".") && !convo.contains("temp") {
             let dir = (root as NSString).appendingPathComponent(convo)
@@ -95,10 +122,12 @@ final class AntigravityWatcher {
             let offset = offsets[transcript] ?? 0
             let origin: SessionOrigin = root.contains("antigravity-ide") ? .antigravityIDE : .antigravity
             if size > offset {
+                grew = true
                 consumeTranscript(path: transcript, convo: convo, from: offset, to: size, origin: origin)
                 refreshSidecars(dir: dir, convo: convo, fm: fm)
             }
         }
+        return grew
     }
 
     private func consumeTranscript(path: String, convo: String, from: UInt64, to: UInt64, origin: SessionOrigin) {

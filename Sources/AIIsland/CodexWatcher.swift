@@ -30,13 +30,40 @@ final class CodexWatcher {
             ?? ("~/.codex/sessions" as NSString).expandingTildeInPath
     }
 
+    /// Stay responsive while a rollout is being written, back off once the
+    /// files go quiet — same shape as DiscoveryWatcher's cadence.
+    private static let activeInterval: TimeInterval = 2.0
+    /// Deliberately close to the active rate: this doubles as the worst case
+    /// for a brand-new Codex Desktop session appearing on the board, and
+    /// glanceability is the point of the app. Measured headless idle CPU was
+    /// 2.23% before this file's changes, 0.70% with the cheaper scan and no
+    /// backoff, 0.52% here, and 0.33% at an 8s idle — the last step buys
+    /// ~0.2 points for several extra seconds of latency, which is a bad trade.
+    private static let idleInterval: TimeInterval = 3.0
+    /// Consecutive scans with no new bytes before backing off.
+    private static let settleAfter = 5
+    private var quietScans = 0
+    private var interval: TimeInterval = CodexWatcher.activeInterval
+
     func start() {
+        // Nothing to tail on a machine without Codex; don't pay for a timer.
+        guard FileManager.default.fileExists(atPath: root) else {
+            Log.info("codex watcher: \(root) not present, skipping")
+            return
+        }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 1, repeating: 2.0)
+        t.schedule(deadline: .now() + 1, repeating: interval)
         t.setEventHandler { [weak self] in self?.scan() }
         t.resume()
         timer = t
         Log.info("codex watcher on \(root)")
+    }
+
+    /// Re-arms the timer only when the cadence actually changes.
+    private func retime(_ new: TimeInterval) {
+        guard new != interval, let t = timer else { return }
+        interval = new
+        t.schedule(deadline: .now() + new, repeating: new)
     }
 
     // MARK: - Scanning
@@ -44,6 +71,7 @@ final class CodexWatcher {
     private func scan() {
         let fm = FileManager.default
         guard let files = try? recentRolloutFiles(fm) else { return }
+        var sawNewBytes = false
         for path in files {
             let attrs = try? fm.attributesOfItem(atPath: path)
             let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
@@ -53,24 +81,84 @@ final class CodexWatcher {
                 continue
             }
             let offset = offsets[path] ?? 0
-            if size > offset { consume(path: path, from: offset, to: size) }
+            if size > offset {
+                sawNewBytes = true
+                consume(path: path, from: offset, to: size)
+            }
         }
         if seeded { checkStalls() }
         seeded = true
+        // A stall can only be detected while we are still watching, so keep the
+        // fast cadence until the pending-call set is empty too.
+        if sawNewBytes || !pendingCallAt.isEmpty {
+            quietScans = 0
+            retime(Self.activeInterval)
+        } else {
+            quietScans += 1
+            if quietScans >= Self.settleAfter { retime(Self.idleInterval) }
+        }
     }
 
-    /// Rollout files modified in the last 48h, walking the y/m/d layout.
+    /// The few most recent `YYYY/MM/DD` directories under root.
+    ///
+    /// Chosen from what is actually on disk rather than from today's date, so
+    /// this still finds an active session whose directory is older than the
+    /// calendar window. Only directory names are read — no per-file stats —
+    /// which is what makes this cheap compared with walking every session.
+    private func newestDayDirs(_ fm: FileManager) -> [String] {
+        func sortedEntries(_ path: String) -> [String] {
+            (try? fm.contentsOfDirectory(atPath: path))?.filter { !$0.hasPrefix(".") }.sorted() ?? []
+        }
+        var days: [String] = []
+        // Two years / two months of tail covers a year or month rollover.
+        for year in sortedEntries(root).suffix(2) {
+            let yDir = (root as NSString).appendingPathComponent(year)
+            for month in sortedEntries(yDir).suffix(2) {
+                let mDir = (yDir as NSString).appendingPathComponent(month)
+                for day in sortedEntries(mDir) {
+                    days.append((mDir as NSString).appendingPathComponent(day))
+                }
+            }
+        }
+        // Zero-padded components sort chronologically. Five days rather than
+        // the two the 48h cutoff strictly needs: after a restart nothing is
+        // tracked yet, so a still-active session whose directory is a few days
+        // old would otherwise be invisible. Only directory names are read here,
+        // so widening the window costs almost nothing.
+        return Array(days.sorted().suffix(5))
+    }
+
+    /// Rollout files modified in the last 48h.
+    ///
+    /// Codex lays sessions out as `<root>/YYYY/MM/DD/rollout-*.jsonl`, and a
+    /// brand-new rollout always lands in today's directory — so only the last
+    /// few day directories can hold a file we have not seen yet. Reading those
+    /// directly replaces a full recursive walk of the whole history on every
+    /// tick, which cost O(all sessions ever) and grew without bound.
     private func recentRolloutFiles(_ fm: FileManager) throws -> [String] {
-        guard let en = fm.enumerator(atPath: root) else { return [] }
         let cutoff = Date().addingTimeInterval(-48 * 3600)
         var out: [String] = []
-        for case let rel as String in en {
-            guard rel.hasSuffix(".jsonl"), rel.contains("rollout-") else { continue }
-            let full = (root as NSString).appendingPathComponent(rel)
-            if let mtime = (try? fm.attributesOfItem(atPath: full)[.modificationDate]) as? Date,
-               mtime > cutoff {
-                out.append(full)
+        for dir in newestDayDirs(fm) {
+            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for name in names where name.hasSuffix(".jsonl") && name.contains("rollout-") {
+                let full = (dir as NSString).appendingPathComponent(name)
+                if let mtime = (try? fm.attributesOfItem(atPath: full)[.modificationDate]) as? Date,
+                   mtime > cutoff {
+                    out.append(full)
+                }
             }
+        }
+        // A session started days ago keeps appending to the directory it was
+        // created in, so keep following files we already track while they stay
+        // fresh — and drop them once they go quiet, so offsets cannot grow
+        // without bound.
+        for path in offsets.keys where !out.contains(path) {
+            guard let mtime = (try? fm.attributesOfItem(atPath: path)[.modificationDate]) as? Date,
+                  mtime > cutoff else {
+                offsets.removeValue(forKey: path)
+                continue
+            }
+            out.append(path)
         }
         return out
     }
