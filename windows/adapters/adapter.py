@@ -112,48 +112,36 @@ def model_name(p):
     return None
 
 
-def host_of(url):
-    s = url.split("://", 1)
-    h = s[1] if len(s) > 1 else s[0]
-    h = h.split("/", 1)[0].split("?", 1)[0]
-    return h.split("@")[-1].split(":")[0]
+def always_rule(p):
+    """The rule Claude Code's own "don't ask again" option would persist.
 
-
-def always_rule(tool, tool_input):
-    """Narrowest rule that would stop this exact request from asking again,
-    as Claude Code addRules {toolName, ruleContent}. None when we cannot name
-    one — the island then hides the button rather than offering a grant it
-    cannot describe."""
-    if not tool:
+    Claude Code computes it and ships it in the payload as
+    permission_suggestions, already in addRules shape, so we use it verbatim
+    instead of guessing: it matches what the terminal offers, it scopes
+    compound commands the way Claude Code decided to, and there is no
+    heuristic to drift. Absent means no button rather than a guess."""
+    sugg = p.get("permission_suggestions")
+    if not isinstance(sugg, list) or not sugg:
         return None
-    if tool == "Bash":
-        cmd = (tool_input.get("command") or "").strip()
-        # Bash rules match the whole command string, so a prefix only means
-        # something for a single simple command.
-        for bad in ("\n", "&&", "||", ";", "|", "$(", "`", ">", "<"):
-            if bad in cmd:
-                return None
-        toks = cmd.split()
-        if not toks or "=" in toks[0]:      # leading VAR=value assignment
-            return None
-        parts = [toks[0]]
-        if len(toks) > 1 and not toks[1].startswith("-") and "/" not in toks[1]:
-            parts.append(toks[1])
-        return {"toolName": "Bash", "ruleContent": " ".join(parts) + ":*"}
-    if tool == "WebFetch":
-        h = host_of(tool_input.get("url") or "")
-        return {"toolName": "WebFetch", "ruleContent": "domain:" + h} if h else None
-    if tool in ("Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"):
-        d = os.path.dirname(tool_input.get("file_path") or tool_input.get("path") or "")
-        return {"toolName": tool, "ruleContent": d + "/**"} if d else None
-    # MCP and other tools expose no sub-granularity.
-    return {"toolName": tool, "ruleContent": None}
+    keep = [s for s in sugg
+            if isinstance(s, dict) and s.get("type") == "addRules" and s.get("rules")]
+    return keep or None
 
 
-def rule_label(r):
-    if r.get("ruleContent"):
-        return r["toolName"] + "(" + r["ruleContent"] + ")"
-    return r["toolName"]
+def rule_label(suggestions):
+    """One readable line naming every rule that would be persisted."""
+    parts = []
+    for s in suggestions:
+        for r in s.get("rules", []):
+            name = r.get("toolName") or "?"
+            body = r.get("ruleContent")
+            parts.append(f"{name}({body})" if body else name)
+    if not parts:
+        return None
+    head = parts[0]
+    if len(head) > 60:
+        head = head[:57] + "..."
+    return head if len(parts) == 1 else f"{head} +{len(parts) - 1} more"
 
 
 def build_event_grok(p):
@@ -241,9 +229,10 @@ def build_event(agent, p):
     if mdl:
         ev["model"] = mdl
     if agent == "claude" and hook == "PermissionRequest":
-        r = always_rule(p.get("tool_name"), tool_input)
-        if r:
-            ev["always_rule"] = rule_label(r)
+        r = always_rule(p)
+        label = rule_label(r) if r else None
+        if label:
+            ev["always_rule"] = label
             ev["_rule"] = r          # stripped before POST; used to build the reply
     if agent == "cursor":
         if hook == "beforeSubmitPrompt":
@@ -299,12 +288,9 @@ def decision_json(agent, hook, resp, rule=None):
         # into settings.local.json (gitignored, never the shared project file).
         dec = {"behavior": "allow"}
         if rule:
-            entry = {"toolName": rule["toolName"]}
-            if rule.get("ruleContent"):
-                entry["ruleContent"] = rule["ruleContent"]
-            dec["permissionUpdates"] = [{"type": "addRules", "rules": [entry],
-                                         "behavior": "allow",
-                                         "destination": "localSettings"}]
+            # Claude Code's own permission_suggestions, passed straight back so
+            # the persisted rules are exactly what it would have written.
+            dec["permissionUpdates"] = rule
         return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                        "decision": dec}}
     if d not in ("allow", "deny"):

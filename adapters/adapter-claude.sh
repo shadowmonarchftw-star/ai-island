@@ -116,53 +116,33 @@ def model_name():
         pass
     return None
 
-def host_of(url):
-    # Plain string parse so the block needs no extra import.
-    s = url.split("://", 1)
-    h = s[1] if len(s) > 1 else s[0]
-    h = h.split("/", 1)[0].split("?", 1)[0]
-    return h.split("@")[-1].split(":")[0]
-
 def always_rule():
-    # The narrowest rule that would stop this exact request from asking again.
-    # Returns None when we cannot name one, and the button is then hidden --
-    # never offer a persisted grant we cannot describe. Shape matches Claude
-    # Code addRules: {toolName, ruleContent}.
-    tool = p.get("tool_name") or ""
-    if not tool:
+    # Claude Code computes the exact rule its own "do not ask again" option
+    # would persist and ships it in the payload as permission_suggestions,
+    # already in addRules shape. Use it verbatim rather than guessing: it
+    # matches what the terminal offers, it scopes compound commands the way
+    # Claude Code decided to, and there is no heuristic to drift.
+    sugg = p.get("permission_suggestions")
+    if not isinstance(sugg, list) or not sugg:
         return None
-    if tool == "Bash":
-        cmd = (tool_input.get("command") or "").strip()
-        # Bash rules match against the whole command string, so a prefix rule
-        # is only meaningful for a single simple command. Anything compound or
-        # substituted has no safe narrow prefix -- offer nothing rather than a
-        # rule that reads like noise or grants more than it appears to.
-        for bad in ("\n", "&&", "||", ";", "|", "$(", "`", ">", "<"):
-            if bad in cmd:
-                return None
-        toks = cmd.split()
-        # A leading VAR=value assignment means toks[0] is not the binary.
-        if not toks or "=" in toks[0]:
-            return None
-        # Binary plus its subcommand, e.g. "git clone" -- not the whole binary.
-        parts = [toks[0]]
-        if len(toks) > 1 and not toks[1].startswith("-") and "/" not in toks[1]:
-            parts.append(toks[1])
-        return {"toolName": "Bash", "ruleContent": " ".join(parts) + ":*"}
-    if tool == "WebFetch":
-        h = host_of(tool_input.get("url") or "")
-        return {"toolName": "WebFetch", "ruleContent": "domain:" + h} if h else None
-    if tool in ("Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"):
-        d = os.path.dirname(tool_input.get("file_path") or tool_input.get("path") or "")
-        return {"toolName": tool, "ruleContent": d + "/**"} if d else None
-    # MCP and other tools expose no sub-granularity; the tool itself is the
-    # narrowest grant available, which is what Claude Code itself offers.
-    return {"toolName": tool, "ruleContent": None}
+    keep = [s for s in sugg
+            if isinstance(s, dict) and s.get("type") == "addRules" and s.get("rules")]
+    return keep or None
 
-def rule_label(r):
-    if r.get("ruleContent"):
-        return r["toolName"] + "(" + r["ruleContent"] + ")"
-    return r["toolName"]
+def rule_label(suggestions):
+    # One readable line naming every rule that would be persisted.
+    parts = []
+    for s in suggestions:
+        for r in s.get("rules", []):
+            name = r.get("toolName") or "?"
+            body = r.get("ruleContent")
+            parts.append(name + "(" + body + ")" if body else name)
+    if not parts:
+        return None
+    head = parts[0]
+    if len(head) > 60:
+        head = head[:57] + "..."
+    return head if len(parts) == 1 else head + " +%d more" % (len(parts) - 1)
 
 chain = proc_chain()
 def warp_pid():
@@ -196,8 +176,11 @@ if mdl:
     event["model"] = mdl
 
 rule = always_rule() if hook == "PermissionRequest" else None
-if rule:
-    event["always_rule"] = rule_label(rule)
+label = rule_label(rule) if rule else None
+if label:
+    event["always_rule"] = label
+else:
+    rule = None      # nothing nameable: hide the button rather than guess
 
 if hook == "SessionStart":
     title = p.get("session_title")
@@ -301,15 +284,10 @@ elif d == "allow_always":
         out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                       "decision": {"behavior": "allow"}}}
     else:
-        entry = {"toolName": rule["toolName"]}
-        if rule.get("ruleContent"):
-            entry["ruleContent"] = rule["ruleContent"]
+        # rule is Claude Code own permission_suggestions list, passed straight
+        # back so the persisted rules are exactly what it would have written.
         out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
-               "decision": {"behavior": "allow",
-                            "permissionUpdates": [{"type": "addRules",
-                                                   "rules": [entry],
-                                                   "behavior": "allow",
-                                                   "destination": "localSettings"}]}}}
+               "decision": {"behavior": "allow", "permissionUpdates": rule}}}
 elif d == "deny":
     out = {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                   "decision": {"behavior": "deny"}}}
