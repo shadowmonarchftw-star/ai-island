@@ -83,7 +83,12 @@ final class UsageMonitor: ObservableObject {
     // MARK: - Claude (OAuth usage endpoint)
 
     private func fetchClaude() -> [UsageWindow]? {
-        guard let token = Self.keychainOAuthToken() else { return nil }
+        guard let token = Self.keychainOAuthToken() else {
+            // Silent failure here used to be indistinguishable from "no Claude
+            // installed", which made a missing meter impossible to diagnose.
+            Log.info("usage: no Claude Code OAuth token from keychain")
+            return nil
+        }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
@@ -91,8 +96,12 @@ final class UsageMonitor: ObservableObject {
 
         let sem = DispatchSemaphore(value: 0)
         var result: [UsageWindow]?
-        URLSession.shared.dataTask(with: req) { data, _, _ in
+        URLSession.shared.dataTask(with: req) { data, resp, err in
             defer { sem.signal() }
+            if let err { Log.info("usage: claude request failed — \(err.localizedDescription)") }
+            if let code = (resp as? HTTPURLResponse)?.statusCode, code != 200 {
+                Log.info("usage: claude endpoint HTTP \(code)")
+            }
             guard let data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let iso = ISO8601DateFormatter()
@@ -120,7 +129,13 @@ final class UsageMonitor: ObservableObject {
         proc.standardError = Pipe()
         do { try proc.run() } catch { return nil }
         proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { return nil }
+        // 44 = item not found, 45/51 = denied. Worth distinguishing: a denial
+        // means the keychain ACL no longer trusts us (re-signing the app can
+        // do that), which looks identical to "Claude not installed" otherwise.
+        guard proc.terminationStatus == 0 else {
+            Log.info("usage: security exit \(proc.terminationStatus) reading Claude Code-credentials")
+            return nil
+        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let oauth = obj["claudeAiOauth"] as? [String: Any] else { return nil }
