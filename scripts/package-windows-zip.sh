@@ -20,3 +20,10 @@ cp "$REPO_DIR/VERSION" "$STAGE/" 2>/dev/null || true
 cd "$REPO_DIR/dist/win-stage"
 zip -rq "$OUT" AIIsland -x "*/__pycache__/*"
 echo "Created $OUT"
+
+# Date-stamped copy for hand-off (Drive, chat); the unstamped name stays
+# canonical for release.sh and the README download links.
+VER=$(cat "$REPO_DIR/VERSION" 2>/dev/null || echo 1.0.0)
+STAMPED="$REPO_DIR/dist/AIIsland-windows-$VER-$(date +%Y%m%d).zip"
+cp "$OUT" "$STAMPED"
+echo "Created $STAMPED"

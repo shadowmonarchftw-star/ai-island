@@ -99,3 +99,11 @@ ln -s /Applications "$STAGE/Applications"
 
 hdiutil create -volname "AI Island" -srcfolder "$STAGE" -ov -format UDZO "$DMG" > /dev/null
 echo "Created $DMG"
+
+# Also leave a date-stamped copy. The unstamped name stays canonical so
+# release.sh and the README download links keep working; the stamped one is
+# what gets handed round (Drive, chat) where two builds of the same version
+# would otherwise be indistinguishable.
+STAMPED="$REPO_DIR/dist/AIIsland-$VER-$(date +%Y%m%d).dmg"
+cp "$DMG" "$STAMPED"
+echo "Created $STAMPED"
