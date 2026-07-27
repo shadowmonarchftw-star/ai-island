@@ -88,6 +88,15 @@ decide "$RID" allow
 wait "$J" 2>/dev/null
 assert_json "T06b allow delivered" "d['decision']=='allow'" "$(cat "$TMP/t06.out")"
 
+# allow_always rides the same held-connection path; the adapter turns it into
+# a permissionUpdates rule. The island only has to relay the decision verbatim.
+( post '{"agent":"claude-code","session_id":"s1","event_type":"permission_request","tool_name":"Bash","tool_input_summary":"git clone x","always_rule":"Bash(git clone:*)"}' > "$TMP/t06c.out" ) &
+J=$!
+sleep 1
+decide "$(pending_id)" allow_always
+wait "$J" 2>/dev/null
+assert_json "T06c allow_always delivered" "d['decision']=='allow_always'" "$(cat "$TMP/t06c.out")"
+
 ( post '{"agent":"claude-code","session_id":"s1","event_type":"permission_request","tool_name":"Bash","tool_input_summary":"git push"}' > "$TMP/t07.out" ) &
 J=$!
 sleep 1

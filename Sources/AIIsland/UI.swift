@@ -597,6 +597,29 @@ struct IslandPanelView: View {
                 .buttonStyle(.bordered)
                 .help("Bring Warp to front")
             }
+            // Only offered when the adapter could name a narrow rule. The rule
+            // is printed verbatim so a persisted grant is never a surprise.
+            if let rule = pending.alwaysRule {
+                Button {
+                    store.resolve(requestID: pending.id, decision: .allowAlways)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.badge.questionmark")
+                        Text("Always allow")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(rule)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.green)
+                .help("Allow now and save \(rule) to this project's .claude/settings.local.json")
+            }
             Text("⏎ allow · ⎋ deny")
                 .font(.system(size: 9))
                 .foregroundStyle(Palette.tertiaryText)

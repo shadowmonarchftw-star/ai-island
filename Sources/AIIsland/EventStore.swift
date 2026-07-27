@@ -153,6 +153,7 @@ final class EventStore: ObservableObject {
                 summary: event.toolInputSummary ?? "",
                 receivedAt: Date(),
                 options: event.questionOptions ?? [],
+                alwaysRule: event.alwaysRule,
                 respond: respond
             )
             session.pending = request

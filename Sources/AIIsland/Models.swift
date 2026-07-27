@@ -134,6 +134,9 @@ struct AgentEvent: Codable {
     var questionOptions: [String]?
     /// Raw model id the agent is running (e.g. "claude-opus-4-8", "gpt-5.5").
     var model: String?
+    /// Human-readable rule an "Always allow" would persist, e.g.
+    /// "Bash(git clone:*)". Absent when the agent has no always-allow path.
+    var alwaysRule: String?
 
     enum CodingKeys: String, CodingKey {
         case agent
@@ -153,6 +156,7 @@ struct AgentEvent: Codable {
         case agentPid = "agent_pid"
         case questionOptions = "question_options"
         case model
+        case alwaysRule = "always_rule"
     }
 }
 
@@ -187,6 +191,10 @@ func prettyModelName(_ raw: String) -> String {
 
 enum Decision: String {
     case allow
+    /// Allow, and persist a narrow rule so the same request stops asking.
+    /// The rule text is computed by the adapter (it alone sees the raw tool
+    /// input) and shown on the button, so nothing is granted unseen.
+    case allowAlways = "allow_always"
     case deny
     /// No opinion — adapter emits nothing, agent's normal flow continues.
     case none
@@ -212,6 +220,9 @@ struct PendingRequest: Identifiable {
     let receivedAt: Date
     /// Question-type requests carry selectable option labels.
     var options: [String] = []
+    /// Rule an "Always allow" would persist, e.g. "Bash(git clone:*)". Nil
+    /// hides the button — never offer a grant we cannot name.
+    var alwaysRule: String?
     /// Completes the held HTTP response. Thread-safe to call once.
     let respond: (Decision, String?) -> Void
 }

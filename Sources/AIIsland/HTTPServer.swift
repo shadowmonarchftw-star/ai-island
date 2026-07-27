@@ -162,7 +162,7 @@ final class HTTPServer {
               let requestID = UUID(uuidString: idStr),
               let decisionStr = obj["decision"] as? String,
               let decision = Decision(rawValue: decisionStr) else {
-            respond(conn, status: 400, body: ["error": "expected {request_id, decision: allow|deny}"])
+            respond(conn, status: 400, body: ["error": "expected {request_id, decision: allow|allow_always|deny}"])
             return
         }
         DispatchQueue.main.async {
