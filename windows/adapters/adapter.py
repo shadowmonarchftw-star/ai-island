@@ -112,6 +112,50 @@ def model_name(p):
     return None
 
 
+def host_of(url):
+    s = url.split("://", 1)
+    h = s[1] if len(s) > 1 else s[0]
+    h = h.split("/", 1)[0].split("?", 1)[0]
+    return h.split("@")[-1].split(":")[0]
+
+
+def always_rule(tool, tool_input):
+    """Narrowest rule that would stop this exact request from asking again,
+    as Claude Code addRules {toolName, ruleContent}. None when we cannot name
+    one — the island then hides the button rather than offering a grant it
+    cannot describe."""
+    if not tool:
+        return None
+    if tool == "Bash":
+        cmd = (tool_input.get("command") or "").strip()
+        # Bash rules match the whole command string, so a prefix only means
+        # something for a single simple command.
+        for bad in ("\n", "&&", "||", ";", "|", "$(", "`", ">", "<"):
+            if bad in cmd:
+                return None
+        toks = cmd.split()
+        if not toks or "=" in toks[0]:      # leading VAR=value assignment
+            return None
+        parts = [toks[0]]
+        if len(toks) > 1 and not toks[1].startswith("-") and "/" not in toks[1]:
+            parts.append(toks[1])
+        return {"toolName": "Bash", "ruleContent": " ".join(parts) + ":*"}
+    if tool == "WebFetch":
+        h = host_of(tool_input.get("url") or "")
+        return {"toolName": "WebFetch", "ruleContent": "domain:" + h} if h else None
+    if tool in ("Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit"):
+        d = os.path.dirname(tool_input.get("file_path") or tool_input.get("path") or "")
+        return {"toolName": tool, "ruleContent": d + "/**"} if d else None
+    # MCP and other tools expose no sub-granularity.
+    return {"toolName": tool, "ruleContent": None}
+
+
+def rule_label(r):
+    if r.get("ruleContent"):
+        return r["toolName"] + "(" + r["ruleContent"] + ")"
+    return r["toolName"]
+
+
 def build_event_grok(p):
     """Grok CLI uses camelCase keys and snake_case event values, always-approve
     (no permission hook), model in the session summary.json. Report-only."""
@@ -196,6 +240,11 @@ def build_event(agent, p):
     mdl = model_name(p)
     if mdl:
         ev["model"] = mdl
+    if agent == "claude" and hook == "PermissionRequest":
+        r = always_rule(p.get("tool_name"), tool_input)
+        if r:
+            ev["always_rule"] = rule_label(r)
+            ev["_rule"] = r          # stripped before POST; used to build the reply
     if agent == "cursor":
         if hook == "beforeSubmitPrompt":
             ev["user_prompt"] = (p.get("prompt") or "")[:300]
@@ -243,8 +292,21 @@ def build_event(agent, p):
     return ev, hook
 
 
-def decision_json(agent, hook, resp):
+def decision_json(agent, hook, resp, rule=None):
     d = resp.get("decision")
+    if d == "allow_always" and hook == "PermissionRequest":
+        # Allow now and persist the same narrow rule the island displayed,
+        # into settings.local.json (gitignored, never the shared project file).
+        dec = {"behavior": "allow"}
+        if rule:
+            entry = {"toolName": rule["toolName"]}
+            if rule.get("ruleContent"):
+                entry["ruleContent"] = rule["ruleContent"]
+            dec["permissionUpdates"] = [{"type": "addRules", "rules": [entry],
+                                         "behavior": "allow",
+                                         "destination": "localSettings"}]
+        return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                       "decision": dec}}
     if d not in ("allow", "deny"):
         return None
     if agent == "cursor" and hook in ("beforeShellExecution", "beforeMCPExecution"):
@@ -282,6 +344,7 @@ def main():
     ev, hook = build_event(agent, payload)
     if ev is None:
         return
+    rule = ev.pop("_rule", None)      # local only — never goes over the wire
     # Blocking hooks may sit until the user notices — give them an hour.
     max_wait = 3550 if hook in ("PermissionRequest", "BeforeTool",
                                 "beforeShellExecution", "beforeMCPExecution") else 590
@@ -293,7 +356,7 @@ def main():
     except Exception as e:
         log(f"[{agent}] AI Island unreachable: {e}")
         return
-    out = decision_json(agent, hook, resp)
+    out = decision_json(agent, hook, resp, rule)
     if out:
         print(json.dumps(out))
 

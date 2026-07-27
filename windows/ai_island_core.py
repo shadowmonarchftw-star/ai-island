@@ -502,6 +502,10 @@ class Store:
                     "tool_name": ev.get("tool_name") or "unknown tool",
                     "summary": ev.get("tool_input_summary") or "",
                     "options": (ev.get("question_options") or [])[:6],
+                    # Rule an "Always allow" would persist, e.g.
+                    # "Bash(git clone:*)". None hides the button — never offer
+                    # a persisted grant we cannot name.
+                    "always_rule": ev.get("always_rule"),
                 }
                 s["status"] = "waiting"
                 s["last_tool"] = ev.get("tool_name")

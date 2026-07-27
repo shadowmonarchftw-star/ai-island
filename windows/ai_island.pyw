@@ -629,6 +629,14 @@ class App:
                                                   (reason.get().strip() if reason.get().strip() != hint else "") or "Denied from AI Island"),
                        bg="#7a2626", hover="#943030", padx=18,
                        pady=5).pack(side="left")
+        # Only when the adapter could name a narrow rule. The rule is printed
+        # verbatim so a persisted grant is never a surprise.
+        arule = p.get("always_rule")
+        if arule:
+            kit.FlatButton(box, f"\u2713 Always allow   {arule[:52]}",
+                           lambda: self.store.resolve(rid, "allow_always"),
+                           bg="#1b4d2a", hover="#236434", fg=FG, padx=10,
+                           pady=4, size=8, weight="normal").pack(fill="x", pady=(5, 0))
 
     def bar_menu(self, event):
         m = tk.Menu(self.root, tearoff=0, bg=CARD, fg=FG)
