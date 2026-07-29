@@ -65,14 +65,16 @@ struct IslandPanelView: View {
         }
         .padding(14)
         .frame(width: 480)
-        .background(embedded ? nil : AnyView(
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.card)
-        ))
+        // Both shapes are always present and simply drawn clear when embedded.
+        // Wrapping them in AnyView erased their identity, so SwiftUI rebuilt
+        // them on every store update instead of reusing them.
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(embedded ? Color.clear : Palette.card)
+        )
         .overlay(
-            embedded ? nil : AnyView(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(.white.opacity(0.07))
-            )
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(embedded ? Color.clear : .white.opacity(0.07))
         )
         .environment(\.colorScheme, .dark)
     }
@@ -166,6 +168,30 @@ struct IslandPanelView: View {
                 .background(Capsule().fill(badge))
             meters(windows)
         }
+    }
+
+    /// Waiting, but no request is held here — the approval has to be answered
+    /// in the agent's own window. Without this the card is a dead end: orange
+    /// and "needs your permission" with nothing to click.
+    private func orphanedWaitingView(session: Session) -> some View {
+        let origin = session.origin ?? .warp
+        return HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.bubble")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.orange)
+            Text("Waiting in \(origin.appName) — answer it there")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.secondaryText)
+            Spacer(minLength: 0)
+            Button {
+                if origin == .warp { WarpJump.jump(cwd: session.cwd) } else { AppActivator.activate(origin) }
+            } label: {
+                Label("Open", systemImage: "arrow.up.forward.app")
+                    .font(.system(size: 10))
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(.top, 2)
     }
 
     /// The label + bar + percent row, shared by every usage source.
@@ -333,6 +359,12 @@ struct IslandPanelView: View {
 
             if let pending = session.pending {
                 pendingView(session: session, pending: pending)
+            } else if session.status == .waiting {
+                // Waiting with nothing held: the agent asked, but its blocking
+                // hook never reached us (island restarted mid-request, or the
+                // agent only sent a notification). Say so and offer the jump,
+                // rather than leaving an orange card with no way to act.
+                orphanedWaitingView(session: session)
             } else if isExpanded {
                 if !session.history.isEmpty {
                     timelineView(session.history)

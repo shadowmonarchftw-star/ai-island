@@ -161,7 +161,13 @@ final class PanelController {
         // strip (window level > menu bar), hugging the notch when present.
         let topY = screen.frame.maxY
         let origin = NSPoint(x: screen.frame.midX - width / 2, y: topY - height)
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+        let target = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        // layout() runs on every store change, and most events do not move or
+        // resize the window at all. Re-setting an identical frame with
+        // display:true still forced the window to re-back itself, which leaked
+        // a layer and an IOSurface each time.
+        guard panel.frame != target else { return }
+        panel.setFrame(target, display: true)
     }
 
     // MARK: - Hover intent (called from SwiftUI)
