@@ -5,7 +5,44 @@ import Foundation
 /// Main-thread session state. The HTTP server hops onto the main queue to
 /// mutate it; SwiftUI observes it directly.
 final class EventStore: ObservableObject {
-    @Published private(set) var sessions: [Session] = []
+    /// Deliberately not `@Published`. Every write to a published array fires
+    /// objectWillChange immediately, and a busy agent emits events far faster
+    /// than anyone can read them — each one rebuilding the whole panel body and
+    /// leaking Core Animation layers as it went. Writes now coalesce into one
+    /// notification per `notifyWindow`, so a burst of events costs a single
+    /// rebuild instead of dozens.
+    ///
+    /// `@Observable` would fix this properly by tracking per-property reads,
+    /// but it needs macOS 14 and this app still supports 13.
+    private(set) var sessions: [Session] = [] {
+        didSet { scheduleNotify() }
+    }
+
+    /// Long enough to swallow a burst, short enough to feel instant.
+    private static let notifyWindow: TimeInterval = 0.1
+    private var notifyScheduled = false
+
+    private func scheduleNotify() {
+        guard !notifyScheduled else { return }
+        notifyScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.notifyWindow) { [weak self] in
+            self?.fireNotifications()
+        }
+    }
+
+    /// Publish right now, for changes the user is waiting on (an approval
+    /// appearing or being resolved) where 100ms of lag would be felt.
+    private func notifyNow() { fireNotifications() }
+
+    /// `onChange` drives the menu-bar icon, the Touch Bar and — via the panel —
+    /// a window resize. Left uncoalesced it re-backed the window on every
+    /// single event, which leaked an IOSurface each time, so it rides the same
+    /// window as objectWillChange rather than firing per mutation.
+    private func fireNotifications() {
+        notifyScheduled = false
+        objectWillChange.send()
+        onChange?()
+    }
 
     /// Fired when a session enters `waiting` (sound + panel auto-open).
     var onWaiting: ((Session) -> Void)?
@@ -111,7 +148,7 @@ final class EventStore: ObservableObject {
             session.pending?.respond(.none, nil)
             sessions.removeAll { $0.id == key }
             respond(.none, nil)
-            onChange?()
+            scheduleNotify()   // coalesced; see fireNotifications
             return
 
         case .toolStart:
@@ -164,13 +201,15 @@ final class EventStore: ObservableObject {
 
         upsert(session)
         if session.status == .waiting, effectiveType == .permissionRequest || event.status == "waiting" {
+            // An approval card must appear the instant it is asked for.
+            notifyNow()
             onWaiting?(session)
         }
         // Not while waiting — a pending approval already gets its own alert.
         if turnFinished, session.pending == nil {
             onTurnFinished?(session)
         }
-        onChange?()
+        scheduleNotify()   // coalesced; see fireNotifications
     }
 
     /// Adapter's HTTP connection dropped (hook timeout, agent quit) while a
@@ -180,7 +219,8 @@ final class EventStore: ObservableObject {
         guard let idx = sessions.firstIndex(where: { $0.pending?.id == requestID }) else { return }
         sessions[idx].pending = nil
         sessions[idx].status = .working
-        onChange?()
+        notifyNow()
+        scheduleNotify()   // coalesced; see fireNotifications
     }
 
     // MARK: - UI actions
@@ -195,7 +235,8 @@ final class EventStore: ObservableObject {
         pending.respond(decision, reason)
         sessions[idx].pending = nil
         sessions[idx].status = .working
-        onChange?()
+        notifyNow()   // the click must feel immediate
+        scheduleNotify()   // coalesced; see fireNotifications
     }
 
     func rename(sessionID: String, to label: String) {
@@ -208,7 +249,7 @@ final class EventStore: ObservableObject {
         sessions[idx].pending?.respond(.none, nil)
         sessions.remove(at: idx)
         scheduleSave()
-        onChange?()
+        scheduleNotify()   // coalesced; see fireNotifications
     }
 
     // MARK: - Persistent ignore list
@@ -292,7 +333,7 @@ final class EventStore: ObservableObject {
 
         let missing = Set(unhooked.map(\.kind))
         if missing != hooklessAgents { hooklessAgents = missing }
-        if sessions.count != before { onChange?() }
+        if sessions.count != before { scheduleNotify() }
     }
 
     private static func observedID(_ d: DiscoveredAgent) -> String {
@@ -395,7 +436,7 @@ final class EventStore: ObservableObject {
             ))
         }
         sessions.sort { $0.lastActivity > $1.lastActivity }
-        onChange?()
+        scheduleNotify()   // coalesced; see fireNotifications
     }
 
     // MARK: - Liveness
@@ -457,7 +498,7 @@ final class EventStore: ObservableObject {
         }
         if removed {
             scheduleSave()
-            onChange?()
+            scheduleNotify()   // coalesced; see fireNotifications
         }
     }
 

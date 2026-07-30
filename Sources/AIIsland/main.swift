@@ -75,20 +75,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.onTurnFinished = { [weak self] session in
                 self?.voice?.announce(session)
             }
+            // onChange is already coalesced by the store, and PanelController
+            // subscribes to objectWillChange for its own resize — a second
+            // subscription here just ran the same relayout twice per update.
             store.onChange = { [weak self] in
                 self?.refreshStatusItem()
                 self?.touchBar?.refresh()
                 if self?.panel?.isVisible == true { self?.panel?.layout() }
             }
-            // Rows added/removed/renamed via @Published — keep panel sized.
-            cancellable = store.objectWillChange
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] in
-                    DispatchQueue.main.async {
-                        if self?.panel?.isVisible == true { self?.panel?.layout() }
-                        self?.refreshStatusItem()
-                    }
-                }
         }
 
         server = HTTPServer(store: store)
