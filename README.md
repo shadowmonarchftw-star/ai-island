@@ -51,8 +51,9 @@ your phone and watch), so you never have to hunt for the right terminal window.
 | **Live session board** | One card per session: folder name, session title, your last prompt, the agent's last reply, and what it's doing right now ("Running: npm test", "Editing App.tsx") |
 | **Plan progress** | `Step 2/5 · Wire the parser` for agents that publish a task list |
 | **Approve without switching** | Allow / Deny straight from the island, with an optional deny reason sent back to the agent |
+| **Always allow** | The same "don't ask again" option the terminal offers, showing the exact rule it will save — Claude Code computes it, so the island never invents a broader grant than you saw |
 | **Answer questions** | Multiple-choice agent questions render as buttons |
-| **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars |
+| **Usage meters** | Claude 5h/7d and Codex rate-limit windows as coloured bars — including a second Claude account signed into the desktop app, on its own row |
 | **Model in use** | Each session shows the model it's running — "Opus 4.8", "GPT-5.5", "Sonnet 5" — pulled from the agent, not typed in |
 | **Touch Bar** | On Touch Bar Macs, a Control Strip item that expands to Allow/Deny — approve without leaving the keyboard |
 | **Floating pet** | Optional draggable sprite with its own compact approval card — an alternative to the bar, or alongside it |
@@ -80,14 +81,17 @@ curl -fsSL https://raw.githubusercontent.com/shadowmonarchftw-star/ai-island/mai
 Clones to `~/.aiisland/src`, builds, installs to `/Applications`, wires the
 hooks, launches. Re-run the same command any time to update.
 
-If the repo is private, clone it yourself first (with your own git auth) and
-run the script from inside the checkout — it detects that and skips cloning:
+Already have a checkout? Run the script from inside it — it detects that and
+skips cloning:
 
 ```bash
-gh repo clone shadowmonarchftw-star/ai-island && bash ai-island/install.sh
+bash install.sh
 ```
 
 ### Option B — prebuilt `AIIsland.dmg`
+
+Grab the dmg from [Releases](https://github.com/shadowmonarchftw-star/ai-island/releases),
+or build one yourself with `scripts/package-dmg.sh`.
 
 1. Open the dmg, drag **AIIsland** to **Applications**
 2. Launch it. The app is unsigned, so macOS blocks it the first time: click
@@ -165,6 +169,9 @@ Python source, so **there is no SmartScreen warning**. Re-run to update.
 
 ### Option B — `AIIsland-windows.zip`
 
+Grab the zip from [Releases](https://github.com/shadowmonarchftw-star/ai-island/releases),
+or build one with `scripts/package-windows-zip.sh`.
+
 1. Unzip somewhere permanent, e.g. `C:\Users\you\AIIsland`
 2. Optional but recommended — system-tray icon next to the clock:
    ```
@@ -213,6 +220,10 @@ and the Startup shortcut.
 - **Chevron** on a row opens that session's activity timeline
 - Row buttons: ✎ rename · 🔕 ignore permanently · ✕ remove
 - On a pending approval: **⏎ allow**, **⎋ deny**, or type a deny reason first
+- **Always allow** appears under Allow/Deny whenever the agent itself offers a
+  "don't ask again" option, printing the rule it will save (e.g.
+  `Bash(git clone:*)`). It writes to that project's
+  `.claude/settings.local.json` — gitignored, never the shared project file
 - **⚙ in the island header** opens Settings; right-clicking the menu-bar icon
   also gets you Settings, Hide island and Quit
 
@@ -463,6 +474,11 @@ swift scripts/make-icon.swift                                 # re-render the ap
 - **Hookless detection can't see every agent.** macOS finds terminal-attached
   processes only — not agents inside a desktop app or over SSH. Windows gets
   the warning but not the session rows, and can't see WSL at all.
+- **Memory grows under sustained agent traffic (macOS).** Each event that
+  redraws the board leaks a couple of Core Animation layers, so a machine
+  running agents all day can reach a gigabyte or so and want a restart
+  (`scripts/island restart`). Roughly halved as of the latest build; the
+  remainder is still being tracked down.
 - Hook contracts change between agent versions. Adapters fail loud into their
   log rather than dropping events silently.
 
