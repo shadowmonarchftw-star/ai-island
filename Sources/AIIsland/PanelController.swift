@@ -23,6 +23,10 @@ final class PanelController {
     private let store: EventStore
     private var cancellables: Set<AnyCancellable> = []
     private var collapseWork: DispatchWorkItem?
+    /// Folds the panel back after an unanswered approval has been on screen a
+    /// while; cancelled whenever the pointer is on the island.
+    private var attentionWork: DispatchWorkItem?
+    private var hovering = false
 
     init(store: EventStore, usageMonitor: UsageMonitor) {
         self.store = store
@@ -121,8 +125,19 @@ final class PanelController {
     func toggle() {
         state.pinned.toggle()
         state.expanded = state.pinned || store.sessions.contains { $0.pending != nil }
+        // Pinning is an explicit "stay open"; unpinning hands it back to the
+        // bounded window rather than leaving it open indefinitely.
+        attentionWork?.cancel()
+        if !state.pinned, state.expanded { scheduleAttentionCollapse() }
         show()
     }
+
+    /// How long an unanswered approval keeps the island open before it folds
+    /// back to the bar. An expanded panel re-renders on every agent event and
+    /// accumulates IOSurfaces while it does, so an approval nobody answers used
+    /// to hold it open — and leaking — indefinitely. The bar still shows the
+    /// waiting state, and hovering reopens instantly, so nothing is lost.
+    private static let attentionWindow: TimeInterval = 12
 
     /// Waiting session appeared — bounce the bar, then open.
     func expandForAttention() {
@@ -132,6 +147,19 @@ final class PanelController {
         }
         state.expanded = true
         show()
+        scheduleAttentionCollapse()
+    }
+
+    /// Folds the panel back after `attentionWindow`, unless the user pinned it
+    /// open or is currently pointing at it.
+    private func scheduleAttentionCollapse() {
+        attentionWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.state.pinned, !self.hovering else { return }
+            self.state.expanded = false
+        }
+        attentionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.attentionWindow, execute: work)
     }
 
     func layout(expanded: Bool? = nil) {
@@ -174,7 +202,11 @@ final class PanelController {
 
     func hoverChanged(_ inside: Bool) {
         collapseWork?.cancel()
+        hovering = inside
         if inside {
+            // Reading it counts as attending to it — never fold under the
+            // pointer.
+            attentionWork?.cancel()
             state.expanded = true
         } else {
             let work = DispatchWorkItem { [weak self] in
@@ -184,6 +216,11 @@ final class PanelController {
             }
             collapseWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+            // A pending approval keeps it open past that 0.4s, so restart the
+            // bounded window rather than letting it stay open forever.
+            if state.expanded, store.sessions.contains(where: { $0.pending != nil }) {
+                scheduleAttentionCollapse()
+            }
         }
     }
 }
