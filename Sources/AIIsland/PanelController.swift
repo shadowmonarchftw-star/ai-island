@@ -43,8 +43,17 @@ final class PanelController {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hidesOnDeactivate = false
-        panel.contentView = hosting
         panel.isReleasedWhenClosed = false
+        // The window is a fixed, screen-sized sheet of glass; the island is a
+        // subview inside it. Resizing that subview is a layer change Core
+        // Animation can composite, where resizing the window itself re-backs it
+        // — the old cost on every event, and what made growth feel like jank.
+        // PassthroughView returns nil for points outside the island so the rest
+        // of the glass never swallows a click.
+        let glass = PassthroughView()
+        glass.autoresizingMask = [.width, .height]
+        glass.addSubview(hosting)
+        panel.contentView = glass
 
         state.$expanded
             .removeDuplicates()
@@ -118,6 +127,11 @@ final class PanelController {
         guard !Self.islandHidden else { return }
         layout()
         panel.orderFrontRegardless()
+        if ProcessInfo.processInfo.environment["ISLAND_HITTEST_CHECK"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.runHitTestSelfCheck()
+            }
+        }
     }
 
     func hide() { panel.orderOut(nil) }
@@ -185,17 +199,23 @@ final class PanelController {
             height = m.barHeight + chin
         }
 
-        // Always flush with the physical top — the bar overlays the menu-bar
-        // strip (window level > menu bar), hugging the notch when present.
-        let topY = screen.frame.maxY
-        let origin = NSPoint(x: screen.frame.midX - width / 2, y: topY - height)
-        let target = NSRect(origin: origin, size: NSSize(width: width, height: height))
-        // layout() runs on every store change, and most events do not move or
-        // resize the window at all. Re-setting an identical frame with
-        // display:true still forced the window to re-back itself, which leaked
-        // a layer and an IOSurface each time.
-        guard panel.frame != target else { return }
-        panel.setFrame(target, display: true)
+        // The window is parked over the whole top strip and never moves. Only
+        // the island subview inside it changes size, which Core Animation can
+        // composite without re-backing the window.
+        let glassHeight = (screen.frame.height * 0.75).rounded()
+        let glassFrame = NSRect(x: screen.frame.minX,
+                                y: screen.frame.maxY - glassHeight,
+                                width: screen.frame.width,
+                                height: glassHeight)
+        if panel.frame != glassFrame { panel.setFrame(glassFrame, display: false) }
+
+        // Island hangs from the top of the glass, centred on the notch.
+        let target = NSRect(x: ((screen.frame.width - width) / 2).rounded(),
+                            y: glassHeight - height,
+                            width: width,
+                            height: height)
+        guard hosting.frame != target else { return }
+        hosting.frame = target
     }
 
     // MARK: - Hover intent (called from SwiftUI)
@@ -227,6 +247,42 @@ final class PanelController {
 
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+/// Transparent container that only claims the clicks landing on the island.
+/// The panel spans the whole top of the screen so it never has to be resized,
+/// so without this every click near the top would be swallowed by empty glass.
+final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+}
+
+extension PanelController {
+    /// ISLAND_HITTEST_CHECK=1 asserts the glass really is click-through. The
+    /// panel covers the top half of the screen, so a regression here would
+    /// silently eat every click up there — worth a self-test rather than trust.
+    func runHitTestSelfCheck() {
+        guard let glass = panel.contentView else { print("hittest: no contentView"); return }
+        let b = glass.bounds
+        let island = hosting.frame
+        let cases: [(String, NSPoint, Bool)] = [
+            ("centre of island", NSPoint(x: island.midX, y: island.midY), true),
+            ("far left of glass", NSPoint(x: 20, y: b.midY), false),
+            ("far right of glass", NSPoint(x: b.maxX - 20, y: b.midY), false),
+            ("bottom of glass", NSPoint(x: b.midX, y: 20), false),
+            ("beside island, same row", NSPoint(x: 40, y: island.midY), false),
+        ]
+        var failures = 0
+        for (name, p, shouldHit) in cases {
+            let hit = glass.hitTest(glass.convert(p, to: glass.superview)) != nil
+            let ok = hit == shouldHit
+            if !ok { failures += 1 }
+            Log.info("hittest: \(ok ? "PASS" : "FAIL") \(name) — hit=\(hit) expected=\(shouldHit)")
+        }
+        Log.info("hittest: \(failures == 0 ? "ALL PASS — glass is click-through" : "\(failures) FAILED")")
+    }
 }
 
 // MARK: - Unified island silhouette
