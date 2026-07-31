@@ -38,7 +38,7 @@ private enum Palette {
 }
 
 struct IslandPanelView: View {
-    @ObservedObject var store: EventStore
+    var store: EventStore
     @ObservedObject var usageMonitor: UsageMonitor
     /// When embedded in the unified funnel, the funnel draws the background and
     /// owns the width — the panel contributes only its content.

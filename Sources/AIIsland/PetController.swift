@@ -22,12 +22,9 @@ final class PetController {
     init(store: EventStore) {
         self.store = store
         // Re-evaluate the popover contents whenever the board changes.
-        store.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] in
-                DispatchQueue.main.async { self?.refreshPopoverIfOpen() }
-            }
-            .store(in: &cancellables)
+        store.addChangeObserver { [weak self] in
+            DispatchQueue.main.async { self?.refreshPopoverIfOpen() }
+        }
     }
 
     // MARK: - Lifecycle
@@ -168,7 +165,7 @@ final class PetController {
 // MARK: - Pet sprite
 
 struct PetView: View {
-    @ObservedObject var store: EventStore
+    var store: EventStore
     let onTap: () -> Void
 
     /// Waiting beats working beats most-recent — the pet shows what matters.
@@ -220,7 +217,7 @@ struct PetView: View {
 // MARK: - Compact popover
 
 struct PetPopoverView: View {
-    @ObservedObject var store: EventStore
+    var store: EventStore
     let onClose: () -> Void
     @State private var denyReason = ""
 

@@ -48,7 +48,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VER</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
@@ -89,7 +89,7 @@ Install on this Mac:
        xattr -rd com.apple.quarantine /Applications/AIIsland.app
   4. Optional: approve the keychain prompt so the Claude usage meter works.
 
-Requirements: macOS 13+, Xcode Command Line Tools (for /usr/bin/python3 used
+Requirements: macOS 14+, Xcode Command Line Tools (for /usr/bin/python3 used
 by the hook adapters): xcode-select --install
 
 Uninstall hooks: /Applications/AIIsland.app/Contents/Resources/scripts/install-hooks.sh --uninstall

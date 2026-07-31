@@ -69,12 +69,11 @@ final class PanelController {
             }
             .store(in: &cancellables)
         // Content growth/shrink while expanded (rows appearing etc.).
-        store.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] in
-                DispatchQueue.main.async { self?.layout() }
-            }
-            .store(in: &cancellables)
+        // Observation has no publisher to subscribe to, and the store already
+        // coalesces these, so resize from its change callback instead.
+        store.addChangeObserver { [weak self] in
+            DispatchQueue.main.async { self?.layout() }
+        }
     }
 
     // MARK: - Geometry
@@ -316,7 +315,7 @@ struct IslandSurface: Shape {
 // MARK: - Root view: bar + optional expanded list
 
 struct NotchRootView: View {
-    @ObservedObject var store: EventStore
+    var store: EventStore
     @ObservedObject var state: NotchState
     @ObservedObject var usageMonitor: UsageMonitor
     static let wingWidth: CGFloat = 64
