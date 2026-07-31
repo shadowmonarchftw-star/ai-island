@@ -1,19 +1,18 @@
 import AppKit
 import Combine
 import Foundation
+import Observation
 
 /// Main-thread session state. The HTTP server hops onto the main queue to
 /// mutate it; SwiftUI observes it directly.
-final class EventStore: ObservableObject {
-    /// Deliberately not `@Published`. Every write to a published array fires
-    /// objectWillChange immediately, and a busy agent emits events far faster
-    /// than anyone can read them — each one rebuilding the whole panel body and
-    /// leaking Core Animation layers as it went. Writes now coalesce into one
-    /// notification per `notifyWindow`, so a burst of events costs a single
-    /// rebuild instead of dozens.
-    ///
-    /// `@Observable` would fix this properly by tracking per-property reads,
-    /// but it needs macOS 14 and this app still supports 13.
+///
+/// `@Observable` rather than `ObservableObject`: the old form fired
+/// objectWillChange on every write, so a single agent event rebuilt the entire
+/// panel body no matter how little of it actually changed. Observation tracks
+/// which properties a view really reads, so a card whose data did not change is
+/// left alone.
+@Observable
+final class EventStore {
     private(set) var sessions: [Session] = [] {
         didSet { scheduleNotify() }
     }
@@ -34,23 +33,32 @@ final class EventStore: ObservableObject {
     /// appearing or being resolved) where 100ms of lag would be felt.
     private func notifyNow() { fireNotifications() }
 
-    /// `onChange` drives the menu-bar icon, the Touch Bar and — via the panel —
-    /// a window resize. Left uncoalesced it re-backed the window on every
-    /// single event, which leaked an IOSurface each time, so it rides the same
-    /// window as objectWillChange rather than firing per mutation.
+    /// SwiftUI now observes property reads directly, so this only drives the
+    /// non-SwiftUI surfaces — menu-bar icon, Touch Bar, panel geometry. Those
+    /// stay coalesced: relaying out the panel on every single event was pure
+    /// waste when a burst changes the same rows repeatedly.
     private func fireNotifications() {
         notifyScheduled = false
-        objectWillChange.send()
         onChange?()
+        changeObservers.forEach { $0() }
+    }
+
+    /// Non-SwiftUI surfaces that need waking when the board changes. Observation
+    /// replaced the objectWillChange publisher these used to subscribe to, and
+    /// there is more than one of them, so they register here instead.
+    @ObservationIgnored private var changeObservers: [() -> Void] = []
+
+    func addChangeObserver(_ observe: @escaping () -> Void) {
+        changeObservers.append(observe)
     }
 
     /// Fired when a session enters `waiting` (sound + panel auto-open).
-    var onWaiting: ((Session) -> Void)?
+    @ObservationIgnored var onWaiting: ((Session) -> Void)?
     /// Fired when a turn finishes — the agent produced a reply, or the session
     /// went `done`. Drives the optional voice callout.
-    var onTurnFinished: ((Session) -> Void)?
+    @ObservationIgnored var onTurnFinished: ((Session) -> Void)?
     /// Fired on any state change (menu-bar icon refresh).
-    var onChange: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
 
     var waitingCount: Int { sessions.filter { $0.status == .waiting }.count }
     var activeCount: Int { sessions.count }
@@ -275,7 +283,7 @@ final class EventStore: ObservableObject {
 
     /// Agents seen running with no hook session behind them. Proof that hooks
     /// are not firing for that agent, which a config-file check cannot tell.
-    @Published private(set) var hooklessAgents: Set<AgentKind> = []
+    private(set) var hooklessAgents: Set<AgentKind> = []
 
     /// Reconciles the observed-session rows with what `ps` currently sees.
     /// Hook-owned sessions are never created, mutated or removed here.
@@ -299,9 +307,8 @@ final class EventStore: ObservableObject {
 
         let unhooked = found.filter { !hookOwned($0) }
         let liveIDs = Set(unhooked.map { Self.observedID($0) })
-        // Any mutation of a @Published array fires objectWillChange, even one
-        // that changes nothing — and every fire relayouts the whole island.
-        // This runs every 3s, so it must not touch `sessions` unless something
+        // Observation still notifies on a write that changes nothing, and this
+        // runs every 3s, so it must not touch `sessions` unless something
         // genuinely moved. (Unconditional writes here cost ~10% of a core.)
         if sessions.contains(where: { $0.observed && !liveIDs.contains($0.id) }) {
             sessions.removeAll { $0.observed && !liveIDs.contains($0.id) }

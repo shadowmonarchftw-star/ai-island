@@ -67,8 +67,10 @@ your phone and watch), so you never have to hunt for the right terminal window.
 
 ## Install — macOS
 
-**Requirements:** Apple Silicon, macOS 13+. Xcode Command Line Tools
-(`xcode-select --install`) — needed for the hook scripts.
+**Requirements:** macOS 14+ and Xcode Command Line Tools
+(`xcode-select --install`) — needed for the hook scripts. Building from
+source (Option A or C) works on Intel too; the prebuilt dmg is Apple
+Silicon only.
 
 ### Option A — one command (recommended)
 

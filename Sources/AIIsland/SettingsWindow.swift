@@ -194,7 +194,7 @@ struct SettingsView: View {
     @State private var installerRunning = false
     @State private var ignored: [String] = []
     @ObservedObject private var updates = SettingsView.sharedUpdateChecker ?? UpdateChecker()
-    @ObservedObject private var store = SettingsView.sharedStore ?? EventStore()
+    private var store = SettingsView.sharedStore ?? EventStore()
 
     /// Agents whose process is running while no hook events reach us.
     private var hooklessNow: Set<AgentKind> { store.hooklessAgents }
