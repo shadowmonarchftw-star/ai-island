@@ -16,7 +16,10 @@ command -v gh >/dev/null || { echo "needs GitHub CLI (gh) authenticated"; exit 1
 # at Releases too, and a release carrying only the dmg strands them.
 gh release create "v$VER" dist/AIIsland.dmg dist/AIIsland-windows.zip \
   --title "AI Island v$VER" \
-  --notes "macOS: AIIsland.dmg — see README for the Gatekeeper step (the app is unsigned).
+  --notes "**Requires macOS 14 or later** (was 13). Every Apple Silicon Mac runs 14+, so this
+should affect nobody in practice — but a Mac still on Ventura will not launch this build.
+
+macOS: AIIsland.dmg — see README for the Gatekeeper step (the app is unsigned).
 Windows: AIIsland-windows.zip — unzip, then run windows\\install_hooks.py for CLI agents.
 
 See the commit history for what changed." \
